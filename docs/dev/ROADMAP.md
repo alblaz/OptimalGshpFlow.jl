@@ -64,7 +64,7 @@ unconstrained solvers can be used.
 | 9h | `feature/cycle-figures` | overview figures of the closed cycle (CairoMakie, `examples/cycle_figures.jl`): p-h diagram, evaporator and condenser temperature profiles, energy (heat from the ground, electricity, heat to the water) per operating point; heat, power, COP and temperatures vs Tb; R290 vs R454C. Output in `examples/figures/cycle/` (gitignored): `<refrigerant>/Tb_±XXC/{ph,profiles,energy,overview}.png`, `<refrigerant>/vs_Tb.png`, `comparison/`; flow-direction arrows on the profiles (#80) | merged (#79, #80) |
 | 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | merged (#81) |
 | 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | merged (#82) |
-| 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)): evaporator plates × superheat and condenser plates at the closed-cycle optimum (`examples/r290_sizing.jl`; results below) | PR |
+| 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`; results below) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -1394,34 +1394,55 @@ later work found it inaccurate elsewhere). Freezing below 0 °C not covered.
 
 ## `feature/r290-sizing` (10b, 2026-12-03)
 `examples/r290_sizing.jl`: closed-cycle optimum of COP1 (`study_cycle_tb`, grouted borehole λ 1.5,
-water flow of the design) at Tb 8 / 0 / −5 °C for evaporator plates 21 / 26 / 31 / 41 / 61 ×
-superheat 2 / 3.5 / 5 K (condenser 26 plates), and condenser plates 26 / 31 / 41 / 61 (evaporator 21,
-3.5 K). `cycle_system` and `study_cycle_tb` take `evaporator_phx`, `condenser_phx`, `ΔTsup`. Cost:
-45 + 12 flow sweeps in 27 s after a 32 s first call.
+water flow of the design) at Tb 8 / 0 / −5 °C for R290 with larger exchangers and other superheats.
+`cycle_system` and `study_cycle_tb` take `evaporator_phx`, `condenser_phx`, `ΔTsup`;
+`study_plates(np; L = 0.5, W = 0.15)` takes the plate size.
 
-COP1* change against the study machine (21 / 26 plates, 3.5 K; COP1* 4.755 / 3.985 / 3.636):
+Compactness bounds (user decisions, 2026-12-03): brazed plate exchangers are compact, so the
+enlargement is bounded by
+- refrigerant mass flux per channel G ≥ 5 kg/(m² s) at the design point (`design_mass_flow`, 0.0220
+  kg/s): the lower end of the correlations' data (Amalfi 2016 database G 5.5–610; Longo 2023 R290
+  boiling 5–17; Longo 2010 condensation 5.3–27.9, J_H curve Re_eq ≈ 700–3500);
+- plate length/width ≤ 4.5, the upper end of commercial units (SWEP B10T 289 × 119 mm, Alfa Laval
+  CB30 313 × 113, CB110 616 × 191, B26/CB60 class ≈ 527 × 113–119: L/W ≈ 2.4–4.5; pack ≈ 2.2–2.3 mm
+  per plate).
+G = m/(n_ch W b): a minimum G fixes n_ch W, i.e. at most 30 plates on the 0.15 m plate (29 for equal
+channel counts); beyond, area comes only from a longer plate (A ≈ 2ϕ m L/(G_min b)): up to 0.675 m at
+L/W = 4.5. A first sweep by plate count only (41 and 61 plates: G 2–3 kg/(m² s), packs up to 150 mm
+deep) is discarded.
+
+The study machine is itself at the edge at cold ground (lower mass flow): evaporator G 7.5 / 5.8 /
+5.1 at Tb 8 / 0 / −5 °C; the 9i condenser (26 plates) G 6.0 / 4.7 / 4.1, Re_eq 721 / 558 / 487, below
+Longo's data at Tb ≤ 0 °C. There the J_H curve is in its gravity plateau (h independent of G), so the
+extrapolation is a constant; the report flags G < 5 with `*`.
+
+COP1* change against the study machine (evaporator 21 × 0.5 m, condenser 26 × 0.5 m, 3.5 K; COP1*
+4.755 / 3.985 / 3.636; area evaporator + condenser 3.83 m²):
 | machine | area [m²] | Tb 8 °C | 0 °C | −5 °C |
 |---|---|---|---|---|
-| evaporator 26 | 4.28 | +0.52 % | +0.46 % | +0.44 % |
-| evaporator 31 | 4.73 | +0.90 % | +0.79 % | +0.77 % |
-| evaporator 41 | 5.62 | +1.43 % | +1.27 % | +1.23 % |
-| evaporator 61 | 7.40 | +2.07 % | +1.83 % | +1.80 % |
-| condenser 31 | 4.28 | +1.18 % | +0.78 % | +0.63 % |
-| condenser 41 | 5.17 | +2.61 % | +1.71 % | +1.38 % |
-| condenser 61 | 6.96 | +3.91 % | +2.55 % | +2.05 % |
-| both 31 / 31 | 5.17 | +2.11 % | +1.59 % | +1.42 % |
-| both 41 / 41 | 6.96 | +4.16 % | +3.05 % | +2.67 % |
-| both 61 / 61 | 10.52 | +6.25 % | +4.55 % | +3.98 % |
-(area: evaporator + condenser; the study machine 3.83 m².)
-- Per plate the condenser is worth more than the evaporator, most at warm ground (high Q1): 41
-  condenser plates lower the condensing temperature by 1.0 K (8 °C) and give +2.6 %, 41 evaporator
-  plates raise Te by 0.56 K and give +1.4 %. The two gains add (41 / 41: +4.2 / +3.1 / +2.7 %).
-- Diminishing returns: the evaporator from 21 to 61 plates (×3.1 area) gives +1.8–2.1 %.
-- Superheat: 2 K instead of 3.5 K gives ≤ +0.1 % at any size (the superheat zone is ≈ 12 % of the
-  area); 5 K costs 0.15–0.46 %, and at Tb 8 °C with 41 and 61 plates the superheat end pinches
-  (`validity_issues`: Ts_in − (Te + ΔTsup) below the pinch) at the turbulent flows, which pushes the
-  valid optimum to lower flows (61 plates: Vf* 0.70, −0.35 % against the study machine). A larger
-  evaporator wants a smaller superheat: an electronic valve.
+| evaporator 29 plates × 0.5 m | 4.55 | +0.76 % | +0.67 % | +0.65 % |
+| evaporator 21 × 0.675 m | 4.43 | +0.94 % | +0.86 % | +0.81 % |
+| evaporator 29 × 0.675 m | 5.39 | +1.60 % | +1.42 % | +1.35 % |
+| condenser 29 × 0.5 m | 4.10 | +0.76 % | +0.50 % | +0.41 % |
+| condenser 26 × 0.675 m | 4.58 | +2.27 % | +1.50 % | +1.21 % |
+| condenser 29 × 0.675 m | 4.94 | +2.79 % | +1.83 % | +1.48 % |
+| both 29 × 0.5 m | 4.82 | +1.54 % | +1.19 % | +1.07 % |
+| both 29 × 0.6 m | 5.78 | +3.49 % | +2.60 % | +2.28 % |
+| both 29 × 0.675 m (largest within the bounds) | 6.50 | +4.53 % | +3.35 % | +2.91 % |
+- A longer plate is worth more than more plates for the same area: it adds area without lowering
+  G (h of boiling and condensation fall with G). Condenser 26 × 0.675 m (+0.75 m² of area): +2.3 % at
+  8 °C, against +0.8 % for 29 × 0.5 m (+0.27 m²); evaporator 21 × 0.675 vs 29 × 0.5 (similar area):
+  +0.9 vs +0.8 %.
+- Per m² the condenser is worth more than the evaporator, most at warm ground (high Q1).
+- The largest machine within the bounds (both 29 × 0.675 m, 6.50 m²) gives +4.5 / +3.4 / +2.9 %, more
+  than the discarded 41 / 41 plates × 0.5 m (6.96 m², +4.2 / +3.1 / +2.7 %) on less area.
+- Superheat: 2 K instead of 3.5 K ≤ +0.1 %; 5 K −0.15…−0.46 % on the study machine, and with long
+  evaporators at Tb 8 °C the superheat end pinches at the turbulent flows (`validity_issues`), which
+  pushes the valid optimum to lower flows (29 × 0.675 m: Vf* 0.71, −0.68 %). A larger evaporator wants
+  a smaller superheat (electronic valve).
 - The optimal brine flow hardly depends on the exchangers (±0.01 × design).
-- Against R454C on the study machine (10a: −9.5 … −6.6 %), R290 with 41 / 41 plates leads by
-  15 % at 8 °C and 10–11 % at 0 / −5 °C; R454C sized for itself (basis (b)) is still to do.
+- Mass flux at cold ground: with 29 plates the evaporator runs at G 4.2 (0 °C) and 3.6 (−5 °C), below
+  the data; only the length keeps G (21 × 0.675 m: 5.8 / 5.0).
+- Against R454C on the study machine (10a: COP1* 4.311 / 3.696 / 3.395), R290 with both 29 × 0.675 m
+  leads by 15 / 11 / 10 %; R454C sized for itself (basis (b)) is still to do.
+Cost: 27 + 6 + 8 machines × 3 Tb in 60 s after the first call.
