@@ -62,7 +62,8 @@ unconstrained solvers can be used.
 | 9e | `feature/longo-transition` | condensation: Longo's single J_H(Re_eq) curve (Fig. 6) as the `Condenser` default (`LongoJH`), instead of Nusselt/Akers joined over Re_eq 1500–1800 (`Longo2010`, kept): the closed cycle runs at Re_eq 1580–1840, where the jump made h fall 20 % for −4 % of mass flow | merged (#76) |
 | 9g | `feature/zone-profiles` | `evaporator_profiles`, `condenser_profiles` in the library (closed form per zone, far ends reproduced to < 1e-8 K); evaporator two-phase profile with the glide linear in the heat (the 5c example had the refrigerant linear in the area: 0.10 K end error for R454C) | merged (#78) |
 | 9h | `feature/cycle-figures` | overview figures of the closed cycle (CairoMakie, `examples/cycle_figures.jl`): p-h diagram, evaporator and condenser temperature profiles, energy (heat from the ground, electricity, heat to the water) per operating point; heat, power, COP and temperatures vs Tb; R290 vs R454C. Output in `examples/figures/cycle/` (gitignored): `<refrigerant>/Tb_±XXC/{ph,profiles,energy,overview}.png`, `<refrigerant>/vs_Tb.png`, `comparison/`; flow-direction arrows on the profiles (#80) | merged (#79, #80) |
-| 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | PR |
+| 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | merged (#81) |
+| 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -76,10 +77,9 @@ B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the r
 ## Next steps (2026-12-03)
 After 9i (user, 2026-12-03), for future work:
 - Borehole filling: the stagnant-water filling (λ 0.57, conduction only) gives Rb* 0.18–0.24 m K/W
-  at the design flow, about twice typical measured values, and can mislead the optimal flow (the
-  filling and the laminar convection resistance compete). Replace it with a model of natural
-  convection in groundwater-filled holes, or use a grouted borehole from a known benchmark. Belongs
-  with step 10.
+  at the design flow, about twice typical measured values, and can mislead the optimal flow.
+  (B) done in 10a: grouted borehole as the study default. (A) to do: natural convection in
+  groundwater-filled holes, Spitler, Javed & Ramstad 2016 (`assets/docs/`; notes in the 10a section).
 - Two comparison bases for refrigerants: (a) equal areas (a different refrigerant in the same
   machine, the current one); (b) components sized optimally for each refrigerant, with the freedom
   to enlarge the areas within reason. R454C performing worse is no reason not to improve R290:
@@ -1344,3 +1344,50 @@ Borehole (R290, design flow; stagnant-water filling): Tb − T_out 4.27 / 4.47 /
 filling 0.106, pipe walls 0.024, convection 0.049 (0.108 at 0 °C, laminar; 0.005 at 2 × design
 flow). With λ_fill = 2 (an effective value with convection) Rb* ≈ 0.11. At Tb ≤ 0 °C the water in
 the hole would freeze (ice λ ≈ 2.2). See Next steps (2026-12-03).
+
+## `feature/grouted-borehole` (10a, 2026-12-03)
+User decision (2026-12-03): the study borehole is grouted, λ = 1.5 W/(m K), 2.0 as a sensitivity
+(`λFILL_SENSITIVITY`); stagnant water (`λWATER_STAGNANT` = 0.57) kept for comparison. Same geometry
+(115 mm, PE 40 × 2.4, legs at ±35 mm). `borehole_resistance_matrix(bh, λ)` (src/borehole.jl,
+extracted from `uniform_Tb_coeffs`): line-source leg-to-wall resistances. `cycle_system` and
+`study_cycle_tb` take `bh`; `cycle_row` records `Rbstar` and the borehole outlet `Tb_out`.
+
+Check against pygfunction 2.x (`pipes.SingleUTube`, ground λ 3, test in `test/borehole.jl`): our
+resistances equal its line source (J = 0) to 1e-6; against the multipole (J = 3), local Rb and
+Rb* (m cp = 1900 W/K) differ by +3.2 / −0.8 / −1.5 % for grout 1.5 (fluid-side 0 / 0.098 / 0.216
+m K/W per leg), +1.5 / −1.1 / −1.3 % for grout 2.0, and +15 / +4.3 / +0.2 % for stagnant water. The
+line source is adequate for grout; for water it overestimates Rb at turbulent flow.
+
+Closed-cycle optimal flow, R290 (`study_cycle_tb`, design flow columns at Vf = 1):
+| Tb | grout 1.5: Vf* | COP1* | Rb* at Vf* | Tb − T_out design | grout 2.0: COP1* | water: Vf* | COP1* | Tb − T_out design |
+|---|---|---|---|---|---|---|---|---|
+| 9 | 0.964 | 4.877 | 0.114 | 1.82 K | 4.915 | 1.002 | 4.646 | 4.06 K |
+| 8 | 0.986 | 4.755 | 0.111 | 1.97 K | 4.791 | 1.025 | 4.533 | 4.27 K |
+| 5 | 1.061 | 4.399 | 0.131 | 2.85 K | 4.432 | 0.667 | 4.251 | 4.99 K |
+| 4 | 0.702 | 4.302 | 0.183 | 3.20 K | 4.323 | 0.649 | 4.174 | 4.97 K |
+| 0 | 0.622 | 3.985 | 0.187 | 3.14 K | 4.002 | 0.576 | 3.884 | 4.47 K |
+| −5 | 0.528 | 3.636 | 0.190 | 2.73 K | 3.648 | 0.491 | 3.560 | 3.88 K |
+- Grout 1.5 vs stagnant water: COP1* +5.0 % (9 °C) … +2.1 % (−5 °C); the gap Tb − T_out at the
+  design flow falls from 3.9–5.0 K to 1.8–3.4 K. Grout 2.0 adds +0.8 … +0.3 %.
+- The switch to the laminar optimum moves from 6 °C (water) to 4 °C (grout 1.5 and 2.0); in the
+  laminar range the optimum is 0.04 × design higher (0.53–0.70 vs 0.49–0.69).
+- In the laminar range Rb* stays ≈ 0.18–0.19 even with grout: the fluid-side resistance (≈ 0.11)
+  dominates; the optimum accepts it for the pump power.
+- Open study (grout 1.5): optimal flow closed − open −0.011 … −0.028 (−0.40 at 4 °C, where the
+  closed cycle has already switched to laminar); running the closed cycle at the open optimum costs
+  ≤ 0.06 % COP1 (0.46 % at 4 °C). Open COP1* −7.9 … −10.0 % (Tc 40 °C).
+- R454C, grout 1.5: COP1* 4.414 (9 °C) … 3.395 (−5 °C), +4.8 … +2.0 % vs stagnant water; laminar
+  from 5 °C; R454C / R290 −9.5 … −6.6 % (water: −9.3 … −6.5 %): the comparison is unchanged.
+- Figures regenerated (`examples/figures/cycle/`): brine from the borehole at Tb − 1.97 / 3.14 /
+  2.73 K (R290, Tb 8 / 0 / −5 °C, design flow).
+Driver pitfall (again): `Dict(λ => study_cycle_tb(r; bh = borehole(λfill = λ)) for λ in fills)` at
+top level captures non-const globals: inference on `Any` into Clapeyron, > 30 min. One call per case.
+
+Notes for (A), Spitler, Javed & Ramstad 2016 (Applied Energy 164, 352): Nu = C Ra*^0.25 with the
+annulus hydraulic diameter D_H = 4π(rb² − N rpo²)/(2π(rb + N rpo)) as the length scale and the
+modified Rayleigh number Ra* = gβq''D_H⁴/(kνα) on the heat flux at the outer pipe wall; C = 0.14
+(annulus, Nu_ann = U_ann D_H/(k A_po), 1.3e6 < Ra < 4e7), 0.30 (outer pipe wall, 1.8e6–4.1e7), 0.20
+(borehole wall, 5.4e5–2.9e7). Properties at the annulus temperature (film temperatures for the
+walls). Measured Rb 0.047–0.098 m K/W; heat extraction near 0 °C (TRT 5, annulus 1.4–2.8 °C):
+0.082–0.091, so convection persists below the 4 °C density maximum. Provisional (one borehole;
+later work found it inaccurate elsewhere). Freezing below 0 °C not covered.

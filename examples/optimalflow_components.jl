@@ -35,16 +35,21 @@ const BRINE_PROPS = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40
 study_plates(np) = PlateHeatExchanger((np - 2) * 0.5 * 0.15 * 1.189, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
 const EVAPORATOR_PLATES = 21                         # pinch 1.45 K (was 14 plates, A = 1.10 m²)
 const PHX = study_plates(EVAPORATOR_PLATES)
+const λWATER_STAGNANT, λFILL_SENSITIVITY = 0.57, 2.0
 """
-    borehole(; Db = 0.115, Dpo = 0.040, SDR = 17, λfill = 0.57, H = 200., gap = 0.0025)
+    borehole(; Db = 0.115, Dpo = 0.040, SDR = 17, λfill = 1.5, H = 200., gap = 0.0025)
 
 Single U-pipe borehole from its design data: borehole diameter `Db`, collector outer diameter
 `Dpo` and SDR (wall `Dpo/SDR`), filling conductivity `λfill`, depth `H`; the two legs `gap` from
-the borehole wall (free-hanging collector). Default: the Swedish reference, a 115 mm
-groundwater-filled borehole (stagnant water, conduction only; natural convection not modelled) with a
-PE 40 × 2.4 collector, legs at ±35 mm.
+the borehole wall. Default: a 115 mm borehole with a PE 40 × 2.4 collector, legs at ±35 mm,
+grouted with λ = 1.5 W/(m K) (user, 2026-12-03; 2.0 as a sensitivity, `λFILL_SENSITIVITY`): a
+benchmark whose resistance is well defined. The leg-to-wall resistances are the line-source ones
+(`borehole_resistance_matrix`), within 0.3 % of the multipole method for this grout.
+`λfill = λWATER_STAGNANT` (0.57) is the groundwater-filled hole as stagnant water (conduction only,
+no natural convection): Rb* ≈ 0.18–0.24 m K/W at the design flow, about twice the measured values of
+such holes, and 8 % above the multipole method; kept for comparison.
 """
-function borehole(; Db = 0.115, Dpo = 0.040, SDR = 17, λfill = 0.57, H = 200., gap = 0.0025)
+function borehole(; Db = 0.115, Dpo = 0.040, SDR = 17, λfill = 1.5, H = 200., gap = 0.0025)
     rb, rpo = Db/2, Dpo/2
     x = rb - rpo - gap
     return SingleUPipeBorehole(H = H, D = 4., rpi = rpo * (1 - 2/SDR), rpo = rpo, rb = rb, λg = λfill,

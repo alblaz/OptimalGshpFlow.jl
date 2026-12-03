@@ -79,6 +79,32 @@ get_default_hp(bh::SingleUPipeBorehole{T}) where {T <: Real} = bh.hp
 get_n_segments(bh::SingleUPipeBorehole) = bh.n_segments
 
 
+"""
+    borehole_resistance_matrix(bh::SingleUPipeBorehole, λ) -> SMatrix{2, 2}
+
+Thermal resistances [m K/W] between the two legs and the borehole wall (line-source
+approximation, Hellström 1991; the zeroth order of the multipole method of Claesson & Hellström
+2011) in ground of conductivity `λ`: `R11`, `R22` from each leg to the wall, `R12` the coupling, with
+the pipe wall included and without the fluid-to-pipe resistance. For two legs symmetric about the
+centre, with a fluid-side resistance `Rhp` per leg added to the diagonal: local borehole resistance
+`Rb = (R11 + R12)/2`, internal resistance `Ra = 2 (R11 − R12)`.
+"""
+function borehole_resistance_matrix(borehole::SingleUPipeBorehole, λ)
+    (; λg, λp, rb, rpi, rpo) = borehole
+    x1, y1 = borehole.pipe_position[1]
+    x2, y2 = borehole.pipe_position[2]
+    Rp = 1/(2*π*λp)*log(rpo/rpi)
+    k = (λg - λ)/(λg + λ)
+    r2_1 = x1^2+y1^2
+    r2_2 = x2^2+y2^2
+    r2 = (x1 - x2)^2 + (y1 - y2)^2
+    d12 = sqrt( (1 - r2_1 / rb^2) * (1 - r2_2 / rb^2) + r2 / rb^2 )
+    R11 =  1/(2*π*λg) * (log(rb/rpo) - k * log(1 - r2_1 / rb^2) ) + Rp
+    R12 = -1/(2*π*λg) * (log(sqrt(r2) / rb ) + k * log(d12))
+    R22 =  1/(2*π*λg) * (log(rb/rpo) - k * log(1 - r2_2 / rb^2) ) + Rp
+    return @SMatrix [R11 R12; R12 R22]
+end
+
 function uniform_Tb_coeffs(borehole::SingleUPipeBorehole, λ, mass_flow, Tref, fluid_properties::SecondaryFluid)
     @unpack λg, λp, rb, rpi, rpo, dpw, H, R_cache, A, method, exp_cache = borehole
 
@@ -90,22 +116,7 @@ function uniform_Tb_coeffs(borehole::SingleUPipeBorehole, λ, mass_flow, Tref, f
     Rhp = 1/(2*π*rpi*hp)
 
     if iszero(R_cache)
-        x1, y1 = borehole.pipe_position[1]
-        x2, y2 = borehole.pipe_position[2]
-
-        Rp = 1/(2*π*λp)*log(rpo/rpi)
-
-        k = (λg - λ)/(λg + λ)
-        r2_1 = x1^2+y1^2
-        r2_2 = x2^2+y2^2
-        r2 = (x1 - x2)^2 + (y1 - y2)^2
-        d12 = sqrt( (1 - r2_1 / rb^2) * (1 - r2_2 / rb^2) + r2 / rb^2 )
-
-        R11 =  1/(2*π*λg) * (log(rb/rpo) - k * log(1 - r2_1 / rb^2) ) + Rp
-        R12 = -1/(2*π*λg) * (log(sqrt(r2) / rb ) + k * log(d12))
-        R22 =  1/(2*π*λg) * (log(rb/rpo) - k * log(1 - r2_2 / rb^2) ) + Rp 
-
-        R_cache = @SMatrix [R11 R12; R12 R22]
+        R_cache = borehole_resistance_matrix(borehole, λ)
     end
     R11 = R_cache[1, 1] + Rhp
     R12 = R_cache[1, 2]
