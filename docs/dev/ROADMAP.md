@@ -64,7 +64,8 @@ unconstrained solvers can be used.
 | 9h | `feature/cycle-figures` | overview figures of the closed cycle (CairoMakie, `examples/cycle_figures.jl`): p-h diagram, evaporator and condenser temperature profiles, energy (heat from the ground, electricity, heat to the water) per operating point; heat, power, COP and temperatures vs Tb; R290 vs R454C. Output in `examples/figures/cycle/` (gitignored): `<refrigerant>/Tb_±XXC/{ph,profiles,energy,overview}.png`, `<refrigerant>/vs_Tb.png`, `comparison/`; flow-direction arrows on the profiles (#80) | merged (#79, #80) |
 | 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | merged (#81) |
 | 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | merged (#82) |
-| 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`; results below) | PR |
+| 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`, now `refrigerant_sizing.jl`; results below) | merged (#83) |
+| 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -84,7 +85,7 @@ After 9i (user, 2026-12-03), for future work:
 - Two comparison bases for refrigerants: (a) equal areas (a different refrigerant in the same
   machine, the current one); (b) components sized optimally for each refrigerant, with the freedom
   to enlarge the areas within reason. R454C performing worse is no reason not to improve R290.
-  R290 under (b) done in 10b; R454C under (b) not yet.
+  R290 under (b) done in 10b, R454C in 10c.
 
 ## Next steps (2026-11-21)
 Step 9 (condenser, closed cycle) done. In order (user, 2026-11-21):
@@ -1393,7 +1394,7 @@ walls). Measured Rb 0.047–0.098 m K/W; heat extraction near 0 °C (TRT 5, annu
 later work found it inaccurate elsewhere). Freezing below 0 °C not covered.
 
 ## `feature/r290-sizing` (10b, 2026-12-03)
-`examples/r290_sizing.jl`: closed-cycle optimum of COP1 (`study_cycle_tb`, grouted borehole λ 1.5,
+`examples/r290_sizing.jl` (renamed `refrigerant_sizing.jl` in 10c): closed-cycle optimum of COP1 (`study_cycle_tb`, grouted borehole λ 1.5,
 water flow of the design) at Tb 8 / 0 / −5 °C for R290 with larger exchangers and other superheats.
 `cycle_system` and `study_cycle_tb` take `evaporator_phx`, `condenser_phx`, `ΔTsup`;
 `study_plates(np; L = 0.5, W = 0.15)` takes the plate size.
@@ -1444,5 +1445,43 @@ COP1* change against the study machine (evaporator 21 × 0.5 m, condenser 26 × 
 - Mass flux at cold ground: with 29 plates the evaporator runs at G 4.2 (0 °C) and 3.6 (−5 °C), below
   the data; only the length keeps G (21 × 0.675 m: 5.8 / 5.0).
 - Against R454C on the study machine (10a: COP1* 4.311 / 3.696 / 3.395), R290 with both 29 × 0.675 m
-  leads by 15 / 11 / 10 %; R454C sized for itself (basis (b)) is still to do.
+  leads by 15 / 11 / 10 %; R454C sized for itself: 10c.
 Cost: 27 + 6 + 8 machines × 3 Tb in 60 s after the first call.
+
+## `feature/r454c-sizing` (10c, 2026-12-04)
+`examples/refrigerant_sizing.jl` (was `r290_sizing.jl`): any refrigerant on its own machine
+(`refrigerant_design`); `design_mass_flow(r)` from the machine's displacement, `max_plates(r)`;
+`R454C_MACHINES`; `report_sizing` takes the reference from the rows. Same bounds as 10b (G ≥ 5
+kg/(m² s) at the design point, L/W ≤ 4.5). R454C has twice the mass flow of R290 at the design point
+(0.0440 vs 0.0220 kg/s: lower latent heat, same 6 kW), so its bound is 59 plates on the 0.15 m plate
+(pack ≈ 136 mm) instead of 29. Cost: 14 machines × 3 Tb in ≈ 30 min.
+
+R454C, COP1* (change against its study machine, 21 / 26 plates × 0.5 m, 3.5 K: 4.311 / 3.696 / 3.395):
+| machine | area [m²] | ΔTsup | Tb 8 °C | 0 °C | −5 °C |
+|---|---|---|---|---|---|
+| study | 3.83 | 2.0 | 4.342 (+0.7 %) | 3.708 (+0.3 %) | 3.405 (+0.3 %) |
+| evaporator 29 × 0.675 | 5.39 | 3.5 | 4.349 (+0.9 %) | 3.772 (+2.1 %) | 3.461 (+2.0 %) |
+| evaporator 59 × 0.675 | 9.00 | 3.5 | 4.409 (+2.3 %)ᵇ | 3.819 (+3.3 %)ᵇ | 3.503 (+3.2 %)ᵇ |
+| condenser 29 × 0.675 | 4.94 | 3.5 | 4.497 (+4.3 %) | 3.794 (+2.7 %) | 3.463 (+2.0 %) |
+| condenser 59 × 0.675 | 8.56 | 3.5 | 4.659 (+8.1 %) | 3.867 (+4.6 %) | 3.507 (+3.3 %) |
+| both 29 × 0.675 | 6.50 | 3.5 | 4.531 (+5.1 %) | 3.880 (+5.0 %) | 3.536 (+4.1 %) |
+| both 29 × 0.675 | 6.50 | 2.0 | 4.643 (+7.7 %) | 3.896 (+5.4 %) | 3.549 (+4.5 %) |
+| both 41 × 0.675 | 9.39 | 2.0 | 4.787 (+11.0 %) | 3.981 (+7.7 %) | 3.612 (+6.4 %) |
+| both 59 × 0.675 | 13.72 | 2.0 | 4.802 (+11.4 %) | 4.048 (+9.5 %)* | 3.660 (+7.8 %)* |
+ᵇ optimum at the edge of the valid flows; * G < 5 at that point.
+- R454C gains more from area than R290, mostly in the condenser: its glide matches the water's rise,
+  so a larger condenser lowers the dew-point pressure a lot (59 × 0.675 m: T_dew 41.1 → 38.1 °C at
+  8 °C, against R290's 1 K for 29 × 0.675 m).
+- The evaporator is limited by the superheat end at 3.5 K: with larger evaporators the valid optimum
+  moves to low flows (Vf* 0.35–0.57, at the edge of the valid range at high flows: superheat pinch),
+  so evaporator area alone gives little. A lower superheat lifts the limit: 2 K is worth +2.5 % at
+  8 °C on both 29 × 0.675 m (R290: ≤ 0.1 %), and Vf* returns to ≈ 1.0. R454C needs a small superheat
+  (electronic valve) to use its evaporator.
+- R454C / R290 (COP1*, Tb 8 / 0 / −5 °C):
+  | basis | R454C | R290 | R454C / R290 |
+  |---|---|---|---|
+  | study machine, 3.83 m², 3.5 K (10a) | 4.311 / 3.696 / 3.395 | 4.755 / 3.985 / 3.636 | −9.3 / −7.3 / −6.6 % |
+  | both 29 × 0.675 m, 6.50 m², best superheat | 4.643 / 3.896 / 3.549 | 4.970 / 4.119 / 3.741 | −6.6 / −5.4 / −5.1 % |
+  | each at its own bound (R454C 59 × 0.675 m, 13.72 m², 2 K; R290 29 × 0.675 m, 6.50 m²) | 4.802 / 4.048 / 3.660 | 4.970 / 4.119 / 3.741 | −3.4 / −1.7 / −2.2 % |
+  R290 stays ahead on every basis; the gap narrows from 7–9 % to 5–7 % at equal area, and to 2–3 %
+  only with twice R290's area (and below the data range at cold ground).

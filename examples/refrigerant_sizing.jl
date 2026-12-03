@@ -1,8 +1,9 @@
-#= R290 with components sized for the refrigerant (comparison basis (b), user 2026-12-03).
+#= Components sized for the refrigerant (comparison basis (b), user 2026-12-03): R290 (10b), R454C (10c).
 
 The study machine has the exchangers of the model-based sizing (`examples/sizing.jl`: 21 evaporator
 plates, pinch 1.5 K; 26 condenser plates, 2 K; plates 0.5 × 0.15 m) and a superheat of `ΔTSUP` =
-3.5 K. Here R290 gets larger exchangers and other superheats: the closed-cycle optimum of COP1
+3.5 K. Here the refrigerant (on its own machine, `refrigerant_design`) gets larger exchangers and
+other superheats: the closed-cycle optimum of COP1
 (`study_cycle_tb`, same flows, grouted borehole) at the borehole wall temperatures `SIZING_TBS`.
 The water flow stays the one of the design (`CONDENSER_DESIGN.Vs`).
 
@@ -18,12 +19,17 @@ other operating points (colder ground: lower mass flow) are computed and flagged
 The superheat is a setting of the expansion valve: 2 K is at the low end of what an electronic
 valve holds stably, 5 K a thermostatic valve; it is not part of the area.
 
+The mass-flux bound depends on the refrigerant: R454C has twice the mass flow of R290 at the
+design point (lower latent heat), so up to 59 plates (`max_plates`) instead of 29.
+
 Usage:
-    include("examples/r290_sizing.jl")
+    include("examples/refrigerant_sizing.jl")
     r290 = ClapeyronRefrigerant("R290")
     ev = evaporator_superheat_study(r290); report_sizing(ev)
     cond = condenser_study(r290); report_sizing(cond)
     both = combined_study(r290); report_sizing(both)
+    r454c = ClapeyronRefrigerant(["R32", "R1234yf"]; mass_fractions = [0.215, 0.785], name = "R454C")
+    x = study_machines(r454c, R454C_MACHINES); report_sizing(x; r = r454c)   # ≈ 2 min per machine
 =#
 include(joinpath(@__DIR__, "cycle_optimal_flow.jl"))
 
@@ -33,8 +39,15 @@ const SIZING_PLATES = (21, 25, 29)
 const SIZING_LENGTHS = (0.5, 0.6, 0.675)            # plate width 0.15 m: L/W 3.3, 4.0, 4.5
 const SIZING_SUPERHEATS = (2.0, 3.5, 5.0)
 
-# refrigerant mass flow at the design point (dew point `DESIGN.Te`, `ΔTSUP`, displacement `DESIGN.Vref`)
-design_mass_flow(r) = ρ_pT(r, OptimalGshpFlow._p_dew(r, DESIGN.Te), DESIGN.Te + ΔTSUP; phase = :vapor) * DESIGN.Vref
+# refrigerant mass flow at the design point (dew point `DESIGN.Te`, `ΔTSUP`, the machine's displacement)
+design_mass_flow(r; design = refrigerant_design(r)) =
+    ρ_pT(r, OptimalGshpFlow._p_dew(r, DESIGN.Te), DESIGN.Te + ΔTSUP; phase = :vapor) * design.Vref
+
+# largest odd plate count (equal channel counts) of plate width `W` with G ≥ G_MIN at the design mass flow
+function max_plates(r; W = 0.15)
+    n_ch = floor(Int, design_mass_flow(r) / (G_MIN * W * 0.002))   # refrigerant channels, b = 2 mm
+    return 2n_ch + 1
+end
 
 # a plate exchanger within the bounds: G ≥ G_MIN at the design mass flow, L/W ≤ ASPECT_MAX
 function compact(phx, m_design)
@@ -96,10 +109,20 @@ combined_study(r; sizes = ((26, 0.5), (29, 0.5), (29, 0.6), (29, 0.675)), superh
     study_machines(r, [machine(n, L, max(n, CONDENSER_PLATES), L, ΔTsup) for ΔTsup in superheats for (n, L) in sizes];
                    log = log)
 
-# table: COP1* and its change against the study machine at the same Tb (computed if not in `rows`);
-# `*` marks a mass flux below G_MIN at that operating point
+# R454C (10c): the study machine at both superheats, R290's largest machine (equal area), and up to its
+# own bound (59 plates × 0.675 m)
+const R454C_MACHINES = [STUDY_MACHINE, machine(21, 0.5, 26, 0.5, 2.0),
+    machine(29, 0.675, 29, 0.675, 3.5), machine(29, 0.675, 29, 0.675, 2.0),
+    (machine(n, 0.675, CONDENSER_PLATES, 0.5, ΔTSUP) for n in (29, 41, 59))...,
+    (machine(EVAPORATOR_PLATES, 0.5, n, 0.675, ΔTSUP) for n in (29, 41, 59))...,
+    (machine(n, 0.675, n, 0.675, ΔTsup) for ΔTsup in (3.5, 2.0) for n in (41, 59))...]
+
+# table: COP1* and its change against the study machine at the same Tb (from `rows`, or computed for
+# the refrigerant `r`); `*` marks a mass flux below G_MIN at that operating point
 function report_sizing(rows; r = ClapeyronRefrigerant(REFRIGERANT))
-    refs = Dict(x.Tb => x.COP1 for x in sizing_rows(r, STUDY_MACHINE))
+    is_ref(x) = (x.ne, x.Le, x.nc, x.Lc, x.ΔTsup) == values(STUDY_MACHINE)
+    refrows = any(is_ref, rows) ? filter(is_ref, rows) : sizing_rows(r, STUDY_MACHINE)
+    refs = Dict(x.Tb => x.COP1 for x in refrows)
     @printf("%5s %3s %5s %3s %5s %5s %5s | %6s %6s %7s | %6s %7s %5s %5s %5s %5s\n", "Tb", "ne", "Le", "nc", "Lc", "ΔTsup",
             "A", "Vf*", "COP1*", "Δ[%]", "Te", "T_dew,c", "Q1", "W", "Ge", "Gc")
     for x in sort(rows; by = x -> (-x.Tb, x.ΔTsup, x.A, x.ne, x.Le))
