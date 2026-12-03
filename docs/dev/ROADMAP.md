@@ -63,7 +63,8 @@ unconstrained solvers can be used.
 | 9g | `feature/zone-profiles` | `evaporator_profiles`, `condenser_profiles` in the library (closed form per zone, far ends reproduced to < 1e-8 K); evaporator two-phase profile with the glide linear in the heat (the 5c example had the refrigerant linear in the area: 0.10 K end error for R454C) | merged (#78) |
 | 9h | `feature/cycle-figures` | overview figures of the closed cycle (CairoMakie, `examples/cycle_figures.jl`): p-h diagram, evaporator and condenser temperature profiles, energy (heat from the ground, electricity, heat to the water) per operating point; heat, power, COP and temperatures vs Tb; R290 vs R454C. Output in `examples/figures/cycle/` (gitignored): `<refrigerant>/Tb_±XXC/{ph,profiles,energy,overview}.png`, `<refrigerant>/vs_Tb.png`, `comparison/`; flow-direction arrows on the profiles (#80) | merged (#79, #80) |
 | 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | merged (#81) |
-| 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | PR |
+| 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | merged (#82) |
+| 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)): evaporator plates × superheat and condenser plates at the closed-cycle optimum (`examples/r290_sizing.jl`; results below) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -82,9 +83,8 @@ After 9i (user, 2026-12-03), for future work:
   groundwater-filled holes, Spitler, Javed & Ramstad 2016 (`assets/docs/`; notes in the 10a section).
 - Two comparison bases for refrigerants: (a) equal areas (a different refrigerant in the same
   machine, the current one); (b) components sized optimally for each refrigerant, with the freedom
-  to enlarge the areas within reason. R454C performing worse is no reason not to improve R290:
-  for R290 the evaporator gains +1.1 % COP1 from 21 to 41 plates (up to +1.9 %, then capped by the
-  superheat end); an evaporator × superheat study (ΔTsup 2 / 3.5 / 5 K) goes with (b).
+  to enlarge the areas within reason. R454C performing worse is no reason not to improve R290.
+  R290 under (b) done in 10b; R454C under (b) not yet.
 
 ## Next steps (2026-11-21)
 Step 9 (condenser, closed cycle) done. In order (user, 2026-11-21):
@@ -1391,3 +1391,37 @@ modified Rayleigh number Ra* = gβq''D_H⁴/(kνα) on the heat flux at the oute
 walls). Measured Rb 0.047–0.098 m K/W; heat extraction near 0 °C (TRT 5, annulus 1.4–2.8 °C):
 0.082–0.091, so convection persists below the 4 °C density maximum. Provisional (one borehole;
 later work found it inaccurate elsewhere). Freezing below 0 °C not covered.
+
+## `feature/r290-sizing` (10b, 2026-12-03)
+`examples/r290_sizing.jl`: closed-cycle optimum of COP1 (`study_cycle_tb`, grouted borehole λ 1.5,
+water flow of the design) at Tb 8 / 0 / −5 °C for evaporator plates 21 / 26 / 31 / 41 / 61 ×
+superheat 2 / 3.5 / 5 K (condenser 26 plates), and condenser plates 26 / 31 / 41 / 61 (evaporator 21,
+3.5 K). `cycle_system` and `study_cycle_tb` take `evaporator_phx`, `condenser_phx`, `ΔTsup`. Cost:
+45 + 12 flow sweeps in 27 s after a 32 s first call.
+
+COP1* change against the study machine (21 / 26 plates, 3.5 K; COP1* 4.755 / 3.985 / 3.636):
+| machine | area [m²] | Tb 8 °C | 0 °C | −5 °C |
+|---|---|---|---|---|
+| evaporator 26 | 4.28 | +0.52 % | +0.46 % | +0.44 % |
+| evaporator 31 | 4.73 | +0.90 % | +0.79 % | +0.77 % |
+| evaporator 41 | 5.62 | +1.43 % | +1.27 % | +1.23 % |
+| evaporator 61 | 7.40 | +2.07 % | +1.83 % | +1.80 % |
+| condenser 31 | 4.28 | +1.18 % | +0.78 % | +0.63 % |
+| condenser 41 | 5.17 | +2.61 % | +1.71 % | +1.38 % |
+| condenser 61 | 6.96 | +3.91 % | +2.55 % | +2.05 % |
+| both 31 / 31 | 5.17 | +2.11 % | +1.59 % | +1.42 % |
+| both 41 / 41 | 6.96 | +4.16 % | +3.05 % | +2.67 % |
+| both 61 / 61 | 10.52 | +6.25 % | +4.55 % | +3.98 % |
+(area: evaporator + condenser; the study machine 3.83 m².)
+- Per plate the condenser is worth more than the evaporator, most at warm ground (high Q1): 41
+  condenser plates lower the condensing temperature by 1.0 K (8 °C) and give +2.6 %, 41 evaporator
+  plates raise Te by 0.56 K and give +1.4 %. The two gains add (41 / 41: +4.2 / +3.1 / +2.7 %).
+- Diminishing returns: the evaporator from 21 to 61 plates (×3.1 area) gives +1.8–2.1 %.
+- Superheat: 2 K instead of 3.5 K gives ≤ +0.1 % at any size (the superheat zone is ≈ 12 % of the
+  area); 5 K costs 0.15–0.46 %, and at Tb 8 °C with 41 and 61 plates the superheat end pinches
+  (`validity_issues`: Ts_in − (Te + ΔTsup) below the pinch) at the turbulent flows, which pushes the
+  valid optimum to lower flows (61 plates: Vf* 0.70, −0.35 % against the study machine). A larger
+  evaporator wants a smaller superheat: an electronic valve.
+- The optimal brine flow hardly depends on the exchangers (±0.01 × design).
+- Against R454C on the study machine (10a: −9.5 … −6.6 %), R290 with 41 / 41 plates leads by
+  15 % at 8 °C and 10–11 % at 0 / −5 °C; R454C sized for itself (basis (b)) is still to do.
