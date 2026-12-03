@@ -29,11 +29,12 @@ function design_discharge(r; design = refrigerant_design(r))
     return (m = m, h_in = c.h_out, Q1 = m * (c.h_out - h_bubble(r, pc)))
 end
 
-# the condenser of the R290 design (area and water flow), for any refrigerant
-const CONDENSER_DESIGN = let d = design_discharge(ClapeyronRefrigerant(REFRIGERANT))
-    merge(condenser_design(d.Q1, TCOND, TW_IN, TW_OUT, WATER), (Q1 = d.Q1,))
-end
-const CPHX = PlateHeatExchanger(CONDENSER_DESIGN.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+# the condenser of the R290 design, for any refrigerant: plates from the model-based sizing
+# (`examples/sizing.jl`: pinch ≤ 2 K at the design point), water flow of a 5 K rise at its solved
+# heat output `CONDENSER_Q1` (was `condenser_design`: A = Q/(U ΔT_lm), assumed U = 2000, 40 °C)
+const CONDENSER_PLATES, CONDENSER_VS, CONDENSER_Q1 = 26, 3.708788501304741e-4, 7710.5   # pinch 1.92 K (was 8 plates, 0.53 m²)
+const CPHX = study_plates(CONDENSER_PLATES)
+const CONDENSER_DESIGN = (A = CPHX.A, Vs = CONDENSER_VS, Q1 = CONDENSER_Q1)
 
 function condenser_system(r, m, h_in; Tw_in = TW_IN, Vs = CONDENSER_DESIGN.Vs)
     cond = Condenser(; refrigerant = r, secondaryfluid = WATER, plateheatexchanger = CPHX, Vs = Vs,

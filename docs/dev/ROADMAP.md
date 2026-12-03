@@ -58,10 +58,11 @@ unconstrained solvers can be used.
 | 9b | `feature/condensation-htc` | Longo 2010: Nusselt film (gravity) / Akers (forced convection), C¹ blend on Re_eq (Longo's criterion); Silver–Bell–Ghaly for blends | merged (#65) |
 | 9c | `feature/condenser` | `Condenser` component: desuperheating + condensation, saturated liquid out; water side; `condenser_design`; `examples/condenser.jl` | merged (#66) |
 | 9d | `feature/cycle` | closed cycle: condensing pressure an unknown, `hei` from the condenser, compressor and expansion valve as links (`heatpump_cycle`, `Compressor`); `examples/cycle.jl` | merged (#73; results below) |
-| 9f | `feature/cycle-optimal-flow` | optimal brine flow with the closed cycle (`study_cycle_tb`, `compare_optimal_flow`; `examples/cycle_optimal_flow.jl`), R290 and R454C vs the open study | PR |
+| 9f | `feature/cycle-optimal-flow` | optimal brine flow with the closed cycle (`study_cycle_tb`, `compare_optimal_flow`; `examples/cycle_optimal_flow.jl`), R290 and R454C vs the open study | merged (#77) |
 | 9e | `feature/longo-transition` | condensation: Longo's single J_H(Re_eq) curve (Fig. 6) as the `Condenser` default (`LongoJH`), instead of Nusselt/Akers joined over Re_eq 1500–1800 (`Longo2010`, kept): the closed cycle runs at Re_eq 1580–1840, where the jump made h fall 20 % for −4 % of mass flow | merged (#76) |
-| 9g | `feature/zone-profiles` | `evaporator_profiles`, `condenser_profiles` in the library (closed form per zone, far ends reproduced to < 1e-8 K); evaporator two-phase profile with the glide linear in the heat (the 5c example had the refrigerant linear in the area: 0.10 K end error for R454C) | PR |
-| 9h | `feature/cycle-figures` | overview figures of the closed cycle (CairoMakie, `examples/cycle_figures.jl`): p-h diagram, evaporator and condenser temperature profiles, energy (heat from the ground, electricity, heat to the water) per operating point; heat, power, COP and temperatures vs Tb; R290 vs R454C. Output in `examples/figures/cycle/` (gitignored): `<refrigerant>/Tb_±XXC/{ph,profiles,energy,overview}.png`, `<refrigerant>/vs_Tb.png`, `comparison/` | PR |
+| 9g | `feature/zone-profiles` | `evaporator_profiles`, `condenser_profiles` in the library (closed form per zone, far ends reproduced to < 1e-8 K); evaporator two-phase profile with the glide linear in the heat (the 5c example had the refrigerant linear in the area: 0.10 K end error for R454C) | merged (#78) |
+| 9h | `feature/cycle-figures` | overview figures of the closed cycle (CairoMakie, `examples/cycle_figures.jl`): p-h diagram, evaporator and condenser temperature profiles, energy (heat from the ground, electricity, heat to the water) per operating point; heat, power, COP and temperatures vs Tb; R290 vs R454C. Output in `examples/figures/cycle/` (gitignored): `<refrigerant>/Tb_±XXC/{ph,profiles,energy,overview}.png`, `<refrigerant>/vs_Tb.png`, `comparison/`; flow-direction arrows on the profiles (#80) | merged (#79, #80) |
+| 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -71,6 +72,19 @@ unconstrained solvers can be used.
 
 B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the reduced pressure
 `pr_min` read as Pa (1e-2 Pa) instead of a pressure.
+
+## Next steps (2026-12-03)
+After 9i (user, 2026-12-03), for future work:
+- Borehole filling: the stagnant-water filling (λ 0.57, conduction only) gives Rb* 0.18–0.24 m K/W
+  at the design flow, about twice typical measured values, and can mislead the optimal flow (the
+  filling and the laminar convection resistance compete). Replace it with a model of natural
+  convection in groundwater-filled holes, or use a grouted borehole from a known benchmark. Belongs
+  with step 10.
+- Two comparison bases for refrigerants: (a) equal areas (a different refrigerant in the same
+  machine, the current one); (b) components sized optimally for each refrigerant, with the freedom
+  to enlarge the areas within reason. R454C performing worse is no reason not to improve R290:
+  for R290 the evaporator gains +1.1 % COP1 from 21 to 41 plates (up to +1.9 %, then capped by the
+  superheat end); an evaporator × superheat study (ΔTsup 2 / 3.5 / 5 K) goes with (b).
 
 ## Next steps (2026-11-21)
 Step 9 (condenser, closed cycle) done. In order (user, 2026-11-21):
@@ -1276,3 +1290,57 @@ R454C (closed; open with the midpoint / bubble convention):
   +2.4 %, dew +18.1 / +11.7 / +8.9 %. R454C / R290 COP1 −9.8 / −8.4 / −7.8 %, Q1 +4.3 / +2.2 / +0.9 %.
 - Assumptions to revisit: water in fixed at 30 °C (a heating curve would lower it in mild weather,
   when the ground is warm), fixed compressor speed and isentropic efficiency.
+
+## `feature/model-sizing` (9i, 2026-12-03)
+`examples/sizing.jl`: each exchanger gets the smallest number of plates (0.5 × 0.15 m, ϕ 1.189,
+`study_plates(np)`: A = (np − 2) L W ϕ) for which the solved component reaches the target pinch (the
+minimum temperature difference along `evaporator_profiles` / `condenser_profiles`) at the design
+point: 1.5 K in the evaporator (standalone, R290, brine in `DESIGN.Thh`, `DESIGN.Vs`), 2 K in the
+condenser (compressor + condenser at the design suction state, water 30 → 35 °C, water flow from a
+fixed point on Q1). Results stored as constants (`EVAPORATOR_PLATES`, `CONDENSER_PLATES`,
+`CONDENSER_VS`, `CONDENSER_Q1`), so including the examples solves nothing; `check_sizing()` re-derives
+them. `cycle_system(...; evaporator_phx)` takes another evaporator for plate sweeps.
+Why: the areas came from A = Q/(U ΔT_lm) with an assumed U = 2000 W/(m² K); the model reaches less
+(condenser UA 58 % of the assumed one, desuperheating ignored), so the approaches were larger than
+intended (condenser 7.6 K at the dew point).
+
+| | before | now | at the design point |
+|---|---|---|---|
+| evaporator | 14 plates, 1.10 m² | 21 plates, 1.694 m² | pinch 1.45 K, Te −0.60 °C, Qe 5803 W |
+| condenser | 8 plates, 0.53 m² | 26 plates, 2.140 m² | pinch 1.92 K (dew point), T_dew 36.41 °C, Q1 7711 W (Qd 799 W) |
+
+Studies redone with the new sizes (they replace the 9f numbers):
+- R290 closed-cycle optimum COP1* 4.646 (Tb 9 °C) … 3.560 (−5 °C); the open study (Tc 40 °C) now
+  underestimates it by 8.2–10.0 % (the condensing temperature is 34–36 °C, not 40).
+- Optimal flow closed − open −0.010…−0.029 × design; the laminar optimum takes over at 6 °C
+  (open: 5 °C); running the closed cycle at the open optimum costs ≤ 0.52 % COP1.
+- R454C COP1* 4.213 … 3.330; open midpoint −5.6…−8.3 %, bubble −12.6…−13.8 %; R454C / R290
+  −9.3 … −6.5 %.
+- `compare_cycle` (design flow, Tb 8 / 0 / −5 °C): R290 T_cond 36.21 / 34.97 / 34.38 °C, COP1 4.531 /
+  3.806 / 3.432, open midpoint −8.4 / −9.4 / −9.5 %. R454C T_bubble 33.75 / 32.38 / 31.78, T_dew
+  40.67 / 39.36 / 38.78 °C, COP1 4.115 / 3.500 / 3.171; the dew convention is now the closest open
+  one (+2.2 / −1.0 / −2.1 %).
+
+Pinches in the closed cycle (design flow, Tb 8 / 0 / −5 °C): R290 evaporator 1.53 / 1.00 / 0.77 K
+(superheat end), condenser 1.87 / 1.51 / 1.34 K (dew point); R454C evaporator 0.40 / 0.14 / 0.07 K
+(superheat end), condenser 3.75 / 2.38 / 1.78 K (liquid outlet).
+
+Evaporator, R290 vs R454C (same 21 plates and brine flow; Tb 8 / 0 °C):
+| | superheat zone, % of area | approach cold end | at the dew point | warm end |
+|---|---|---|---|---|
+| R290 | 11 / 13 | 1.87 / 2.02 K | 4.96 / 4.45 K | 1.53 / 1.00 K |
+| R454C | 25 / 33 | 6.37 / 6.70 K | 3.83 / 3.58 K | 0.40 / 0.14 K |
+The small approach of R454C at the outlet is not a better evaporator: its evaporating glide
+(≈ 5.6 K) exceeds the brine drop (3 K), the profiles diverge towards the refrigerant inlet, and the
+outlet is pinned by dew point + ΔTsup, with the superheat zone taking a quarter to a third of the
+area. Sizing R454C to the same 1.5 K pinch would give it fewer plates.
+
+Evaporator plate sweep (R290 closed cycle, design flow): Tb 0 °C, 21 → 41 plates Te −8.97 → −8.46 °C,
+COP1 3.806 → 3.849 (+1.1 %), 101 plates −8.11 °C, 3.880 (+1.9 %, superheat end pinched); Tb −5 °C
++1.1 % at 41 plates, ≤ +1.5 %. About +2 % COP1 per K of Te; capped by the 3.5 K superheat.
+
+Borehole (R290, design flow; stagnant-water filling): Tb − T_out 4.27 / 4.47 / 3.88 K at Tb 8 / 0 /
+−5 °C, q' 30 / 23 / 20 W/m, Rb* 0.19 / 0.24 / 0.24 m K/W (Re 2971 / 1905 / 1455). Parts at Tb 8 °C:
+filling 0.106, pipe walls 0.024, convection 0.049 (0.108 at 0 °C, laminar; 0.005 at 2 × design
+flow). With λ_fill = 2 (an effective value with convection) Rb* ≈ 0.11. At Tb ≤ 0 °C the water in
+the hole would freeze (ice λ ≈ 2.2). See Next steps (2026-12-03).
