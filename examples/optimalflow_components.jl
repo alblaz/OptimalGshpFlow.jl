@@ -28,7 +28,13 @@ const REFRIGERANT = "R290"
 const BRINE = "INCOMP::MEA-28%"
 const DESIGN = EvaporatorDesign(6000., 273., 273 + 40, REFRIGERANT, BRINE; U = 2000., ΔTs = 3., ΔT_l = 1.5)
 const BRINE_PROPS = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), BRINE)   # as the original
-const PHX = PlateHeatExchanger(DESIGN.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+# plate exchangers of the study: 0.5 × 0.15 m plates (ϕ 1.189, b 2 mm, 30°), `np` plates (2 blind):
+# A = (np − 2) L W ϕ. Plate counts from the model-based sizing (`examples/sizing.jl`): the smallest
+# count with a pinch ≤ 1.5 K (evaporator) / 2 K (condenser) at the design point (was A = Q/(U ΔT_lm)
+# with an assumed U = 2000, `DESIGN.A`).
+study_plates(np) = PlateHeatExchanger((np - 2) * 0.5 * 0.15 * 1.189, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+const EVAPORATOR_PLATES = 21                         # pinch 1.45 K (was 14 plates, A = 1.10 m²)
+const PHX = study_plates(EVAPORATOR_PLATES)
 """
     borehole(; Db = 0.115, Dpo = 0.040, SDR = 17, λfill = 0.57, H = 200., gap = 0.0025)
 
