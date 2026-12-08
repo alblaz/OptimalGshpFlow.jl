@@ -26,7 +26,7 @@ end
 """
     study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = refrigerant_design(r),
                    condensation = LongoJH(), bh = BOREHOLE, evaporator_phx = PHX, condenser_phx = CPHX,
-                   ΔTsup = ΔTSUP, log = devnull) -> Vector
+                   ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), log = devnull) -> Vector
 
 The flow sweep of the closed cycle for each borehole wall temperature in `Tbs` (warm to cold): a
 continuation in `Tb` at the first flow gives the start of each sweep, then a continuation in the
@@ -34,9 +34,10 @@ flow. One entry per `Tb`: `(Tb, rows, COP1, COP2)` with the optima of `optimum`,
 """
 function study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = refrigerant_design(r),
                         condensation = LongoJH(), bh = BOREHOLE, evaporator_phx = PHX, condenser_phx = CPHX,
-                        ΔTsup = ΔTSUP, log = devnull)
+                        ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), log = devnull)
     hp(Vf, Tb) = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = Tw_in, design = design, condensation = condensation, bh = bh,
-                               evaporator_phx = evaporator_phx, condenser_phx = condenser_phx, ΔTsup = ΔTsup)
+                               evaporator_phx = evaporator_phx, condenser_phx = condenser_phx, ΔTsup = ΔTsup,
+                               compressor_model = compressor_model)
     Vf1 = float(first(flows))
     u0 = cycle_guess(hp(Vf1, first(Tbs)), first(Tbs))
     _log(log, r.name, ": continuation in Tb")
