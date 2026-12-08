@@ -19,6 +19,8 @@ function heatpump_cycle(; evaporator::Evaporator, compressor::Compressor, conden
                         Tb, Tw_in)
     evaporator.hei === nothing ||
         throw(ArgumentError("heatpump_cycle: the evaporator needs `hei = nothing` (inlet enthalpy from the condenser)"))
+    # a compressor with its own displacement sets the mass flow: the evaporator takes it from its port
+    evaporator = with_mass_flow(evaporator, cycle_mass_flow_mode(compressor.model))
     sys = ComponentSystem((evaporator = evaporator, compressor = compressor, condenser = condenser, borehole = borehole);
         nodes = (T_cold = (:evaporator => :Ts_out, :borehole => :Tin),
                  T_warm = (:evaporator => :Ts_in, :borehole => :Tout),
@@ -53,8 +55,8 @@ function heatpump_guess(sys::ComponentSystem; Te, Tc, T_cold, T_warm, Tw_out)
     r = evaporator.refrigerant
     pe, pc = _p_dew(r, Te), _p_dew(r, Tc)
     Tsuc = Te + evaporator.ΔTsup
-    m = ρ_pT(r, pe, Tsuc; phase = :vapor) * evaporator.Vref
-    h_dis = compression_state(r, pe, Tsuc, compressor.Δp_suction, pc, compressor.ηis).h_out
+    m = _guess_mass_flow(compressor.model, r, pe, Tsuc, compressor.Δp_suction, pc, evaporator.Vref)
+    h_dis = compressor_state(compressor.model, r, pe, Tsuc, compressor.Δp_suction, pc, m).h_out
     h_liq, hd = h_bubble(r, pc), h_dew(r, pc)
     Qe, Qsup = m * (h_dew(r, pe) - h_liq), m * (h_pT(r, pe, Tsuc; phase = :vapor) - h_dew(r, pe))
     Qd, Qc = m * (h_dis - hd), m * (hd - h_liq)
@@ -65,3 +67,6 @@ function heatpump_guess(sys::ComponentSystem; Te, Tc, T_cold, T_warm, Tw_out)
         nodes = (T_cold = T_cold, T_warm = T_warm, p_suc = pe, T_suc = Tsuc, m = m, pc = pc, h_dis = h_dis,
                  h_liq = h_liq, Tw_out = Tw_out))
 end
+
+_guess_mass_flow(::CompressorModel, r, pe, Tsuc, Δp, pc, Vref) = ρ_pT(r, pe, Tsuc; phase = :vapor) * Vref
+_guess_mass_flow(model::ScrollCompressor, r, pe, Tsuc, Δp, pc, Vref) = compressor_mass_flow(model, r, pe, Tsuc, Δp, pc)

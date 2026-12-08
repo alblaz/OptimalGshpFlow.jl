@@ -29,7 +29,7 @@
     @test its > 0
     x = physical(S, u); n = x.nodes
     pv = port_values(S, u, :compressor)
-    cs = OptimalGshpFlow._compression_state(comp, pv)
+    cs = OptimalGshpFlow._compressor_state(comp, pv)
     Q2, Q1 = x.evaporator.Qe + x.evaporator.Qsup, x.condenser.Qd + x.condenser.Qc
     # closed loop: energy balance, valve isenthalpic (saturated liquid), outlet state, mass flow
     @test Q2 + n.m * (cs.h_out - cs.h_in) ≈ Q1 rtol = 1e-10
@@ -57,4 +57,58 @@
             compressor = comp, condenser = cond, borehole = bhx, Tb = 281.15, Tw_in = 303.15)
     @test_throws ArgumentError Evaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = evap.plateheatexchanger,
                                           hei = nothing, Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
+end
+
+# Scroll compressor (semi-empirical, own displacement): the fit to the ZB12KCU data (Byström &
+# Claesson, KTH: Copeland R290 scroll, 5.8 m³/h, 10 K superheat), the generic built-in-volume state,
+# and a closed cycle in which the compressor sets the mass flow (spline R290: cheap to compile)
+@testset "scroll compressor" begin
+    sc = ScrollCompressor(Vs = 5.8 / 3600)
+    r = SPL_R290
+    # (condensing, evaporating °C) => (overall efficiency, volumetric efficiency, discharge °C)
+    data = ((40, -5) => (0.6747, 0.9595, 65.2), (50, -15) => (0.6070, 0.9057, 88.0), (30, 5) => (0.5691, 0.9994, 52.7))
+    for ((t1, t2), (ηK, ηS, td)) in data
+        pe, pc = OptimalGshpFlow._p_dew(r, 273.15 + t2), OptimalGshpFlow._p_dew(r, 273.15 + t1)
+        Tsu = 273.15 + t2 + 10
+        m = compressor_mass_flow(sc, r, pe, Tsu, 0.0, pc)
+        st = compressor_state(sc, r, pe, Tsu, 0.0, pc, m)
+        Δh_is = vapour_h_ps(r, pc, s_pT(r, pe, Tsu; phase = :vapor)) - st.h_in
+        @test m * Δh_is / st.W ≈ ηK atol = 0.012
+        @test m / (ρ_pT(r, pe, Tsu; phase = :vapor) * sc.Vs) ≈ ηS atol = 0.015
+        @test vapour_T_ph(r, pc, st.h_out) ≈ 273.15 + td atol = 1.0
+    end
+    # built-in-volume state: (T, v) Newton (Clapeyron) and (p, T) Newton (any refrigerant) agree
+    cla = ClapeyronRefrigerant("R290")
+    pe, pc = p_sat(cla, 268.15), p_sat(cla, 313.15)
+    b1 = OptimalGshpFlow._builtin_state(cla, pe, 278.15, sc.rv)
+    b2 = invoke(OptimalGshpFlow._builtin_state, Tuple{OptimalGshpFlow.AbstractRefrigerant, Any, Any, Any}, cla, pe, 278.15, sc.rv)
+    @test b2.p ≈ b1.p rtol = 1e-6
+    @test b2.h ≈ b1.h rtol = 1e-6
+
+    # closed cycle, spline R290: the compressor sets the mass flow, the evaporator takes it from its port
+    brine = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), "INCOMP::MEA-28%")
+    water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
+    ev = EvaporatorDesign(6000., 273., 273 + 40, "R290", "INCOMP::MEA-28%"; U = 2000., ΔTs = 3., ΔT_l = 1.5)
+    cd = condenser_design(7641.0, 313.15, 303.15, 308.15, water)
+    evap = Evaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = PlateHeatExchanger(ev.A, 0.5, 0.15),
+                      hei = nothing, hei_nominal = ev.hei, Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
+    comp = Compressor(refrigerant = r, model = ScrollCompressor(Vs = ev.Vref / 0.96))
+    cond = Condenser(refrigerant = r, secondaryfluid = water, plateheatexchanger = PlateHeatExchanger(cd.A, 0.5, 0.15),
+                     Vs = cd.Vs, Qscale = 7641.0)
+    bhx = BoreholeHX(borehole = SingleUPipeBorehole(H = 200., D = 4., λg = 3., pipe_position = ((0.04, 0.), (-0.04, 0.))),
+                     secondaryfluid = brine, Vs = ev.Vs, λground = 3.)
+    S = @inferred heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = 281.15, Tw_in = 303.15)
+    @test S.components.evaporator.mass_flow isa PortMassFlow
+    @test length(S) == 19
+    u0 = heatpump_guess(S; Te = 273.15, Tc = 313.15, T_cold = 275., T_warm = 278., Tw_out = 308.15)
+    u, its = newton_solve((du, u) -> OptimalGshpFlow.residual!(du, u, S), u0; tol = 1e-11)
+    @test its > 0
+    x = physical(S, u); n = x.nodes
+    pv = port_values(S, u, :compressor)
+    @test n.m ≈ compressor_mass_flow(comp.model, r, n.p_suc, n.T_suc, 0.0, n.pc) rtol = 1e-10
+    # energy balance: the refrigerant takes (1 − ξ) of the electric power
+    W = compressor_power(comp, pv)
+    @test x.evaporator.Qe + x.evaporator.Qsup + (1 - comp.model.ξ) * W ≈ x.condenser.Qd + x.condenser.Qc rtol = 1e-10
+    @test 0.55 < n.m * (vapour_h_ps(r, n.pc, s_pT(r, n.p_suc, n.T_suc)) - h_pT(r, n.p_suc, n.T_suc)) / W < 0.72
+    @test isempty(validity_issues(S, u))
 end

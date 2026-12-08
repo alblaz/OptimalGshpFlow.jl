@@ -25,6 +25,19 @@ function nominal_duty(r, Vref, hei; Te = 273.15)
 end
 
 """
+    MassFlowMode
+
+Where the refrigerant mass flow of an [`Evaporator`](@ref) comes from: `ImposedMassFlow()` (default),
+`m = ρ_sup Vref` (the displacement at the outlet density; in a closed cycle a residual on the port
+`m`), or `PortMassFlow()` (closed cycle with a compressor model that has its own displacement, e.g.
+[`ScrollCompressor`](@ref): `m` is the port value, set by the compressor; `Vref` then serves only
+for the scales). [`heatpump_cycle`](@ref) chooses it from the compressor.
+"""
+abstract type MassFlowMode end
+struct ImposedMassFlow <: MassFlowMode end
+struct PortMassFlow <: MassFlowMode end
+
+"""
     default_Te_min(refrigerant)
 
 Default lower bound of the evaporation temperature of an [`Evaporator`](@ref): the dew
@@ -78,7 +91,7 @@ Guess: `guess(evap; Te, Qe, Qsup, Ts_m, ϵsup = 0.5, xs = 0.5)`.
 """
 struct Evaporator{R <: AbstractRefrigerant, F <: PropertyFormulation, P <: PlateHeatExchanger, T <: Real,
                   X <: VariableTransform, S <: SecondaryFluid, D <: Union{Nothing, TwoPhaseFriction},
-                  H <: Union{Nothing, T}, K <: Union{Nothing, CyclePorts{T}}} <: AbstractComponent
+                  H <: Union{Nothing, T}, K <: Union{Nothing, CyclePorts{T}}, M <: MassFlowMode} <: AbstractComponent
     refrigerant::R
     secondaryfluid::S
     plateheatexchanger::P
@@ -92,7 +105,9 @@ struct Evaporator{R <: AbstractRefrigerant, F <: PropertyFormulation, P <: Plate
     x1transform::X          # map of the first unknown (pe or Te), from Te_min
     pressure_drop::D        # refrigerant two-phase pressure drop model (nothing: none)
     cycleports::K           # transforms of the cycle ports (hei = nothing), else nothing
+    mass_flow::M            # ImposedMassFlow (ρ_sup Vref) or PortMassFlow (closed cycle, from the compressor)
 end
+
 
 
 """
@@ -113,8 +128,21 @@ function Evaporator(; refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, 
     x1 = _first_transform(formulation, refrigerant, Te_min)
     hei, cp = hei === nothing ? (nothing, CyclePorts(refrigerant)) : (convert(typeof(Vs), hei), nothing)
     return Evaporator(refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup, formulation, Qscale,
-                      Te_min, x1, refrigerant_pressure_drop, cp)
+                      Te_min, x1, refrigerant_pressure_drop, cp, ImposedMassFlow())
 end
+
+# the same evaporator with another mass-flow mode (closed cycle only: the mass flow is a port)
+function with_mass_flow(c::Evaporator, mode::MassFlowMode)
+    c.cycleports === nothing && mode isa PortMassFlow &&
+        throw(ArgumentError("Evaporator: `PortMassFlow` needs a closed-cycle evaporator (`hei = nothing`)"))
+    return Evaporator(c.refrigerant, c.secondaryfluid, c.plateheatexchanger, c.hei, c.Vs, c.Vref, c.ΔTsup, c.formulation,
+                      c.Qscale, c.Te_min, c.x1transform, c.pressure_drop, c.cycleports, mode)
+end
+
+# refrigerant mass flow: displacement at the outlet density, or the port of the closed cycle
+_mass_flow(c::Evaporator, p, ρsup) = _mass_flow(c.mass_flow, c, p, ρsup)
+_mass_flow(::ImposedMassFlow, c, p, ρsup) = ρsup * c.Vref
+_mass_flow(::PortMassFlow, c, p, ρsup) = p.m
 
 # inlet enthalpy: the parameter, or the port of a cycle evaporator
 _hei(hei::Real, p) = hei
@@ -153,13 +181,15 @@ function residual_scales(c::Evaporator)
 end
 _cycle_scales(c::Evaporator) = _cycle_scales(c.cycleports, c)
 _cycle_scales(::Nothing, c) = ()
-_cycle_scales(cp::CyclePorts, c) = (cp.pscale, 1.0, c.Qscale / cp.hscale)
+_cycle_scales(cp::CyclePorts, c) = _cycle_scales(c.mass_flow, cp, c)
+_cycle_scales(::ImposedMassFlow, cp::CyclePorts, c) = (cp.pscale, 1.0, c.Qscale / cp.hscale)
+_cycle_scales(::PortMassFlow, cp::CyclePorts, c) = (cp.pscale, 1.0)
 
 function residuals!(r, c::Evaporator, x, p)
     F = c.formulation
     vols = map(k -> x[k], _extra_names(F))
     rs = refrigerant_state!(view(r, 8:7+length(vols)), F, c.refrigerant, x[1], vols, c.ΔTsup)
-    _evaporator_balances!(r, c, x, p.Ts_in, p.Ts_out, rs, _hei(c, p))
+    _evaporator_balances!(r, c, x, p.Ts_in, p.Ts_out, rs, _hei(c, p), _mass_flow(c, p, rs.ρsup))
     _cycle_residuals!(r, 7 + length(vols), c.cycleports, c, p, rs)
     return nothing
 end
@@ -168,9 +198,12 @@ _cycle_residuals!(r, n, ::Nothing, c, p, rs) = nothing
 function _cycle_residuals!(r, n, ::CyclePorts, c, p, rs)
     r[n+1] = p.p_suc - rs.pe                           # outlet pressure (end of the two-phase zone)
     r[n+2] = p.T_suc - (rs.Te + c.ΔTsup)               # outlet temperature
-    r[n+3] = p.m - rs.ρsup * c.Vref                    # mass flow (displacement at the outlet density)
+    _mass_flow_residual!(r, n + 3, c.mass_flow, c, p, rs)
     return nothing
 end
+# mass flow (displacement at the outlet density); none if the compressor sets it
+_mass_flow_residual!(r, k, ::ImposedMassFlow, c, p, rs) = (r[k] = p.m - rs.ρsup * c.Vref; nothing)
+_mass_flow_residual!(r, k, ::PortMassFlow, c, p, rs) = nothing
 
 # Refrigerant temperature at the inlet of the two-phase zone and the pressure drop over it, for
 # the refrigerant mass flow m and the zone fraction xs (rs: refrigerant state at the end of the zone)
@@ -192,12 +225,11 @@ _glide_inlet_T(r::ClapeyronRefrigerant, pe, hei, Te) = ispure(r) ? Te : T_ph(r, 
 # temperature. Refrigerant temperature linear along the zone (Qiao 2025): it rises by the glide
 # Te − T_in (blends; capacity C_r = ṁ (h_dew − hei)/(Te − T_in), φ = Cs/C_r) and falls by the
 # saturation shift of the pressure drop, Te − T_dew(pe + Δp) < 0 (γ).
-function _twophase_zone(c::Evaporator, Qe, xs, Ts_l, Ts_m, rs, hei)
+function _twophase_zone(c::Evaporator, Qe, xs, Ts_l, Ts_m, rs, hei, m)
     sf, phx = c.secondaryfluid, c.plateheatexchanger
     Tsm = (Ts_l + Ts_m)/2
     U, _, _ = evaporator_uvalue_twophase(Tsm, c.Vs, Qe, rs.pe, xs, sf, c.refrigerant, phx)
     Cs = sf.ρ(Tsm) * sf.cp(Tsm) * c.Vs
-    m = rs.ρsup * c.Vref
     # pressure drop: dew temperature at the inlet pressure p_in = pe + Δp (Tsat_in); blends enter
     # below it by the glide, T_r,in = T(p_in, hei). Te − T_r,in = (Te − Tsat_in) + glide: the
     # saturation shift goes into γ, the glide into φ.
@@ -212,27 +244,26 @@ end
 
 # superheat zone: U value, capacities of the secondary fluid and of the refrigerant (mean over the
 # superheat), NTU referred to the smaller capacity, capacity ratio
-function _superheat_zone(c::Evaporator, xs, Ts_h, Ts_m, rs)
+function _superheat_zone(c::Evaporator, xs, Ts_h, Ts_m, rs, m)
     sf, phx = c.secondaryfluid, c.plateheatexchanger
     Tsm = (Ts_h + Ts_m)/2
-    U, _, _ = evaporator_uvalue_superheat(Tsm, c.Vs, c.Vref, rs, sf, phx)
+    U, _, _ = evaporator_uvalue_superheat(Tsm, c.Vs, m / rs.ρsup, rs, sf, phx)   # volume flow at the outlet
     Cs = sf.ρ(Tsm) * sf.cp(Tsm) * c.Vs
-    Cref = rs.ρsup * c.Vref * (rs.hsup - rs.hes) / c.ΔTsup
+    Cref = m * (rs.hsup - rs.hes) / c.ΔTsup
     Cmin = min(Cref, Cs)
     return (U = U, Cs = Cs, Cref = Cref, Cmin = Cmin, Cr = Cmin / max(Cref, Cs), NTU = U * phx.A * (1 - xs) / Cmin)
 end
 
-function _evaporator_balances!(du, c::Evaporator, x, Ts_h, Ts_l, rs, hei)
+function _evaporator_balances!(du, c::Evaporator, x, Ts_h, Ts_l, rs, hei, m)
     (; Qe, Qsup, ϵsup, xs, Ts_m) = x
     ΔTsup = c.ΔTsup
-    (; Te, hes, ρsup) = rs
-    m = ρsup * c.Vref
+    (; Te, hes) = rs
 
     # two-phase (counter-flow, refrigerant temperature changing with the pressure drop)
-    z = _twophase_zone(c, Qe, xs, Ts_l, Ts_m, rs, hei)
+    z = _twophase_zone(c, Qe, xs, Ts_l, Ts_m, rs, hei, m)
 
     # superheat (as evaporator_balances!)
-    h = _superheat_zone(c, xs, Ts_h, Ts_m, rs)
+    h = _superheat_zone(c, xs, Ts_h, Ts_m, rs, m)
 
     du[1] = z.Cs * (Ts_m - Ts_l) - Qe                 # secondary fluid, two-phase zone
     du[2] = m * (hes - hei) - Qe                     # refrigerant, two-phase zone
@@ -262,9 +293,9 @@ end
 Parameters of the original model ([`evaporator_model!`](@ref)) for the same evaporator, with
 secondary-fluid inlet temperature `Ts_h` (and inlet enthalpy `hei`: needed for a cycle evaporator).
 """
-EvaporatorParameters(c::Evaporator, Ts_h, hei = c.hei) =
+EvaporatorParameters(c::Evaporator, Ts_h, hei = c.hei; Vref = c.Vref) =
     EvaporatorParameters(refrigerant = c.refrigerant, secondaryfluid = c.secondaryfluid,
-                         plateheatexchanger = c.plateheatexchanger, hei = hei, Vs = c.Vs, Vref = c.Vref,
+                         plateheatexchanger = c.plateheatexchanger, hei = hei, Vs = c.Vs, Vref = Vref,
                          ΔTsup = c.ΔTsup, Ts_h = Ts_h)
 
 """
@@ -284,7 +315,8 @@ function evaporator_solution(c::Evaporator, x, p)
     ϵe = x.Qe / (c.secondaryfluid.ρ(Tsm) * c.secondaryfluid.cp(Tsm) * c.Vs * (x.Ts_m - _glide_inlet_T(r, pe, hei, Te)))
     u = [to_R(pressure_transform(r), pe), x.Qe, x.Qsup, to_R(Unit(), ϵe), to_R(Unit(), x.ϵsup),
          to_R(Unit(), x.xs), p.Ts_out, x.Ts_m]
-    return evaporator_model(u, EvaporatorParameters(c, p.Ts_in, hei))
+    ρsup = ρ_pT(r, pe, Te + c.ΔTsup; phase = :vapor)
+    return evaporator_model(u, EvaporatorParameters(c, p.Ts_in, hei; Vref = _mass_flow(c, p, ρsup) / ρsup))
 end
 
 _pe(c::Evaporator, x) = c.formulation isa NestedPressure ? x[1] : p_sat(c.refrigerant, x[1])
@@ -305,8 +337,9 @@ Constant within each zone, so the temperature profiles follow in closed form (e.
 function evaporator_zones(c::Evaporator, x, p)
     pe = _pe(c, x)
     rs = refrigerant_state!(nothing, NestedPressure(), c.refrigerant, pe, (), c.ΔTsup)
-    z = _twophase_zone(c, x.Qe, x.xs, p.Ts_out, x.Ts_m, rs, _hei(c, p))
-    h = _superheat_zone(c, x.xs, p.Ts_in, x.Ts_m, rs)
+    m = _mass_flow(c, p, rs.ρsup)
+    z = _twophase_zone(c, x.Qe, x.xs, p.Ts_out, x.Ts_m, rs, _hei(c, p), m)
+    h = _superheat_zone(c, x.xs, p.Ts_in, x.Ts_m, rs, m)
     Asup = c.plateheatexchanger.A * (1 - x.xs)
     return (twophase = (U = z.U, Cs = z.Cs, NTU = z.NTU, γ = z.γ, φ = z.φ, Tr_in = z.Tr_in, Te = rs.Te, Δp = z.Δp),
             superheat = (U = h.U, Cs = h.Cs, Cref = h.Cref, NTU_s = h.U * Asup / h.Cs, NTU_r = h.U * Asup / h.Cref))
@@ -366,8 +399,8 @@ function evaporator_pressure_drop(c::Evaporator, x, p)
     Tsup = Te + c.ΔTsup
     ρsup = ρ_pT(r, pe, Tsup; phase = :vapor)
     rs = (pe = pe, Te = Te, hes = h_dew(r, pe), ρsup = ρsup)
-    z = _twophase_zone(c, x.Qe, x.xs, p.Ts_out, x.Ts_m, rs, _hei(c, p))
-    m = ρsup * c.Vref
+    m = _mass_flow(c, p, ρsup)
+    z = _twophase_zone(c, x.Qe, x.xs, p.Ts_out, x.Ts_m, rs, _hei(c, p), m)
     Tm = Te + c.ΔTsup/2
     Δp_sup = vapour_pressure_drop(phx, m, ρ_pT(r, pe, Tm; phase = :vapor), μ_pT(r, pe, Tm; phase = :vapor), (1 - x.xs) * phx.L)
     return (Δp_twophase = z.Δp, Tr_in = z.Tr_in, Te = Te, γ = z.γ, NTU = z.NTU, Δp_superheat = Δp_sup)

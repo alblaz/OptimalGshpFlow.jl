@@ -38,14 +38,17 @@ number type: [`h_ps`](@ref) (`phase = :vapor`) for a `ClapeyronRefrigerant`, New
 `s_pT` (`∂s/∂T = cp/T`) from the dew point otherwise.
 """
 vapour_h_ps(r::ClapeyronRefrigerant, p, s) = h_ps(r, p, s; phase = :vapor)
-function vapour_h_ps(r::AbstractRefrigerant, p, s)
+vapour_h_ps(r::AbstractRefrigerant, p, s) = h_pT(r, p, _vapour_T_ps(r, p, s); phase = :vapor)
+
+# superheated-vapour temperature at (p, s): Newton in T on s_pT from the dew point
+function _vapour_T_ps(r::AbstractRefrigerant, p, s)
     Td = T_dew(r, p)
     T = Td * exp((s - s_dew(r, p)) / cp_dew(r, p))
     for _ in 1:4
         T -= (s_pT(r, p, T; phase = :vapor) - s) * T / cp_pT(r, p, T; phase = :vapor)
         T = max(T, Td)
     end
-    return h_pT(r, p, T; phase = :vapor)
+    return T
 end
 
 """
@@ -66,54 +69,203 @@ function compression_state(r::AbstractRefrigerant, pe, Tsuc, Δp, pc, ηis)
     return (h_in = h_in, h_out = h_in + (h_is - h_in) / ηis)
 end
 
-"""
-    Compressor(; refrigerant, ηis, ξ = 0.07, Δp_suction = 0.0)
+# suction state at the compressor inlet: the evaporator outlet (pe, Tsuc) after an adiabatic
+# suction pressure drop Δp (isenthalpic, Newton in T: two steps reach machine precision)
+function _suction_state(r::AbstractRefrigerant, pe, Tsuc, Δp)
+    h = h_pT(r, pe, Tsuc; phase = :vapor)
+    iszero(Δp) && return (p = pe + zero(h), T = Tsuc + zero(h), h = h)
+    ps, T = pe - Δp, Tsuc
+    for _ in 1:2
+        T -= (h_pT(r, ps, T; phase = :vapor) - h) / cp_pT(r, ps, T; phase = :vapor)
+    end
+    return (p = ps, T = T, h = h)
+end
 
-Compressor of a closed cycle, isentropic efficiency `ηis`. The displacement is the `Vref` of the
-[`Evaporator`](@ref) (the mass flow `m` is its `ρ_sup Vref`, see B11); `ξ` is the fraction of the
-shaft power lost through the envelope (for the power only); `Δp_suction` an adiabatic suction
-pressure drop (see [`compressor_power`](@ref)). Volumetric and inverter efficiencies: not yet.
+"""
+    CompressorModel
+
+Efficiency model of a [`Compressor`](@ref): [`ConstantEfficiency`](@ref) (isentropic efficiency,
+displacement from the evaporator) or [`ScrollCompressor`](@ref) (semi-empirical, own displacement).
+"""
+abstract type CompressorModel end
+
+"""
+    ConstantEfficiency(ηis; ξ = 0.07)
+
+Constant isentropic efficiency `ηis` (discharge enthalpy `h_in + Δh_is/ηis`) and a fraction `ξ` of
+the electric power lost through the envelope: electric power `m Δh_is/(ηis (1 − ξ))`, overall
+(electric isentropic) efficiency `ηis (1 − ξ)`. No displacement of its own: in a closed cycle the
+mass flow is the evaporator's `ρ_sup Vref` (`Vref` includes the volumetric efficiency).
+"""
+struct ConstantEfficiency{T <: Real} <: CompressorModel
+    ηis::T
+    ξ::T
+end
+ConstantEfficiency(ηis; ξ = 0.07) = ConstantEfficiency(promote(float(ηis), float(ξ))...)
+
+"""
+    ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069)
+
+Semi-empirical scroll compressor (after Winandy et al. 2002, Lemort et al. 2009), displacement
+`Vs` [m³/s]:
+- compression: isentropic from the suction state to the built-in volume `v_su/rv`, then at constant
+  volume to the discharge pressure (under- or over-compression): internal work
+  `w = (h_int − h_su) + v_int (pc − p_int)`;
+- electric power `W = (1 + α) m w + W0` (electromechanical losses: proportional and constant);
+- discharge enthalpy `h_su + (1 − ξ) W/m` (a fraction `ξ` of the power lost through the shell);
+- mass flow `m = ρ_su Vs η_vol`, `η_vol = 1 − c_leak (pc/p_su − 1)^n_leak` (leakage).
+
+Defaults: fit to the R290 hermetic scroll Copeland ZB12KCU-TFMN (5.8 m³/h; manufacturer data
+tabulated by Byström & Claesson, KTH, condensing 30–60 °C, evaporating −25…10 °C, 10 K superheat):
+rms 0.005 in the overall efficiency, 0.011 in η_vol (≤ 0.014 for evaporation ≥ −15 °C), 0.34 K in
+the discharge temperature. `W0` scales with the displacement. Any refrigerant: the built-in-volume
+state is a `(T, v)` evaluation for a `ClapeyronRefrigerant`, a Newton in `(p, T)` on the property
+interface otherwise (spline `Refrigerant`).
+"""
+struct ScrollCompressor{T <: Real} <: CompressorModel
+    Vs::T
+    rv::T
+    α::T
+    W0::T
+    c_leak::T
+    n_leak::T
+    ξ::T
+end
+const ZB12KCU_VS = 5.8 / 3600
+ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069) =
+    ScrollCompressor(promote(float.((Vs, rv, α, W0, c_leak, n_leak, ξ))...)...)
+
+"Volumetric efficiency of a [`ScrollCompressor`](@ref) at suction pressure `ps`, discharge `pc`."
+volumetric_efficiency(m::ScrollCompressor, ps, pc) = 1 - m.c_leak * max(pc / ps - 1, zero(pc / ps))^m.n_leak
+
+# isentropic compression from (ps, Ts) to the built-in molar volume v/rv: Newton in T on
+# s(T, v) = s_su (∂s/∂T at constant v = cv/T); returns (p_int, h_int, v_int specific)
+function _builtin_state(r::ClapeyronRefrigerant, ps, Ts, rv)
+    vm_su = volume_pT(r, ps, Ts; phase = :vapor)
+    s_su = s_Tv(r, Ts, vm_su)
+    vm = vm_su / rv
+    T = Ts * rv^(0.12 + zero(rv))                     # ≈ the isentropic temperature (κ ≈ 1.12)
+    for _ in 1:6
+        T -= (s_Tv(r, T, vm) - s_su) * T / cv_Tv(r, T, vm)
+    end
+    return (p = p_Tv(r, T, vm), h = h_Tv(r, T, vm), v = vm / r.M)
+end
+# any refrigerant: Newton in (p, T) on s(p, T) = s_su, ρ(p, T) = rv ρ_su (finite-difference
+# Jacobian, relative steps 1e-6; generic in the number type)
+function _builtin_state(r::AbstractRefrigerant, ps, Ts, rv)
+    s_su, ρ_su = s_pT(r, ps, Ts; phase = :vapor), ρ_pT(r, ps, Ts; phase = :vapor)
+    ρ_in = rv * ρ_su
+    # start on the isentrope (vapour side) at the pressure of an ideal gas with κ ≈ 1.1
+    p = ps * rv^(1.1 + zero(rv))
+    T = _vapour_T_ps(r, p, s_su)
+    for _ in 1:8
+        f1, f2 = s_pT(r, p, T; phase = :vapor) - s_su, ρ_pT(r, p, T; phase = :vapor) / ρ_in - 1
+        dp, dT = 1e-6 * p, 1e-6 * T
+        a11 = (s_pT(r, p + dp, T; phase = :vapor) - s_su - f1) / dp
+        a12 = (s_pT(r, p, T + dT; phase = :vapor) - s_su - f1) / dT
+        a21 = (ρ_pT(r, p + dp, T; phase = :vapor) / ρ_in - 1 - f2) / dp
+        a22 = (ρ_pT(r, p, T + dT; phase = :vapor) / ρ_in - 1 - f2) / dT
+        det = a11 * a22 - a12 * a21
+        p -= (a22 * f1 - a12 * f2) / det
+        T = max(T - (a11 * f2 - a21 * f1) / det, T_dew(r, p) + 0.1)    # stay in the vapour
+    end
+    return (p = p, h = h_pT(r, p, T; phase = :vapor), v = 1 / ρ_in)
+end
+
+"""
+    compressor_state(model, r, pe, Tsuc, Δp, pc, m) -> (; h_in, h_out, W)
+
+Compressor at the evaporator outlet `(pe, Tsuc)`, suction pressure drop `Δp`, discharge pressure
+`pc` and mass flow `m`: suction enthalpy `h_in`, discharge enthalpy `h_out` and electric power `W`.
+Generic in the number type (inside the residuals).
+"""
+function compressor_state(model::ConstantEfficiency, r::AbstractRefrigerant, pe, Tsuc, Δp, pc, m)
+    c = compression_state(r, pe, Tsuc, Δp, pc, model.ηis)
+    return (h_in = c.h_in, h_out = c.h_out, W = m * (c.h_out - c.h_in) / (1 - model.ξ))
+end
+function compressor_state(model::ScrollCompressor, r::AbstractRefrigerant, pe, Tsuc, Δp, pc, m)
+    su = _suction_state(r, pe, Tsuc, Δp)
+    bi = _builtin_state(r, su.p, su.T, model.rv)
+    w = (bi.h - su.h) + bi.v * (pc - bi.p)
+    W = (1 + model.α) * m * w + model.W0
+    return (h_in = su.h, h_out = su.h + (1 - model.ξ) * W / m, W = W)
+end
+
+"""
+    compressor_mass_flow(model::ScrollCompressor, r, pe, Tsuc, Δp, pc) -> m
+
+Refrigerant mass flow of a compressor with its own displacement: `ρ_su Vs η_vol`.
+"""
+function compressor_mass_flow(model::ScrollCompressor, r::AbstractRefrigerant, pe, Tsuc, Δp, pc)
+    su = _suction_state(r, pe, Tsuc, Δp)
+    return ρ_pT(r, su.p, su.T; phase = :vapor) * model.Vs * volumetric_efficiency(model, su.p, pc)
+end
+
+# mass-flow mode of the evaporator in a closed cycle with this compressor model (dispatch, so that
+# the cycle type is inferred on every Julia version): the evaporator's `ρ_sup Vref`, or the port set
+# by a compressor with its own displacement
+cycle_mass_flow_mode(::CompressorModel) = ImposedMassFlow()
+cycle_mass_flow_mode(::ScrollCompressor) = PortMassFlow()
+
+"""
+    Compressor(; refrigerant, ηis = nothing, ξ = 0.07, Δp_suction = 0.0, model = ConstantEfficiency(ηis; ξ))
+
+Compressor of a closed cycle with an efficiency `model` ([`CompressorModel`](@ref)): by default a
+constant isentropic efficiency `ηis` and envelope loss `ξ` ([`ConstantEfficiency`](@ref)), the
+mass flow then being the evaporator's `ρ_sup Vref` (see B11); with a model that has its own
+displacement ([`ScrollCompressor`](@ref)) the compressor sets the mass flow and
+[`heatpump_cycle`](@ref) makes the evaporator take it from its port ([`PortMassFlow`](@ref)).
+`Δp_suction`: an adiabatic suction pressure drop (see [`compressor_power`](@ref)).
 
 - Ports: `p_suc`, `T_suc` (evaporator outlet), `m`, `pc` (condensing pressure) and `h_dis`
   (discharge enthalpy). Transforms from [`CyclePorts`](@ref).
-- No internal unknowns; one residual `h_dis − h_out(p_suc, T_suc, pc)`, scaled by the latent heat.
+- No internal unknowns; residual `h_dis − h_out(p_suc, T_suc, pc, m)` scaled by the latent heat, and
+  for a model with a displacement `m − ρ_su Vs η_vol`, scaled by the design mass flow.
 
 Power: [`compressor_power`](@ref)`(c::Compressor, p)`.
 """
-struct Compressor{R <: AbstractRefrigerant, T <: Real} <: AbstractComponent
+struct Compressor{R <: AbstractRefrigerant, M <: CompressorModel, T <: Real} <: AbstractComponent
     refrigerant::R
-    ηis::T
-    ξ::T
+    model::M
     Δp_suction::T
+    mscale::T
     cycleports::CyclePorts{T}
 end
 
-function Compressor(; refrigerant, ηis, ξ = 0.07, Δp_suction = 0.0)
+function Compressor(; refrigerant, ηis = nothing, ξ = 0.07, Δp_suction = 0.0, model = nothing)
+    model = something(model, ηis === nothing ? nothing : ConstantEfficiency(ηis; ξ = ξ))
+    model === nothing && throw(ArgumentError("Compressor: give `ηis` or a `model`"))
     cp = CyclePorts(refrigerant)
     T = typeof(cp.pscale)
-    return Compressor(refrigerant, T(ηis), T(ξ), T(Δp_suction), cp)
+    return Compressor(refrigerant, model, T(Δp_suction), T(_mass_scale(model, refrigerant)), cp)
 end
+_mass_scale(::CompressorModel, r) = 1.0
+_mass_scale(m::ScrollCompressor, r) = Float64(ρ_dew(r, _p_dew(r, 273.15)) * m.Vs)
 
 function ports(c::Compressor)
     cp = c.cycleports
     return (p_suc = cp.p, T_suc = Free(), m = cp.m, pc = cp.p, h_dis = cp.h)
 end
-residual_scales(c::Compressor) = (c.cycleports.hscale,)
+residual_scales(c::Compressor) = _compressor_scales(c.model, c)
+_compressor_scales(::CompressorModel, c) = (c.cycleports.hscale,)
+_compressor_scales(::ScrollCompressor, c) = (c.cycleports.hscale, c.mscale)
 
-_compression_state(c::Compressor, p) = compression_state(c.refrigerant, p.p_suc, p.T_suc, c.Δp_suction, p.pc, c.ηis)
+_compressor_state(c::Compressor, p) = compressor_state(c.model, c.refrigerant, p.p_suc, p.T_suc, c.Δp_suction, p.pc, p.m)
 
 function residuals!(r, c::Compressor, x, p)
-    r[1] = p.h_dis - _compression_state(c, p).h_out
+    r[1] = p.h_dis - _compressor_state(c, p).h_out
+    _compressor_mass_residual!(r, c.model, c, p)
     return nothing
 end
+_compressor_mass_residual!(r, ::CompressorModel, c, p) = nothing
+_compressor_mass_residual!(r, model::ScrollCompressor, c, p) =
+    (r[2] = p.m - compressor_mass_flow(model, c.refrigerant, p.p_suc, p.T_suc, c.Δp_suction, p.pc); nothing)
 
 """
     compressor_power(c::Compressor, p) -> W
 
 Electric power of the compressor [W] at the port values `p` (e.g. from [`port_values`](@ref)):
-`m (h_out − h_in)/(1 − ξ)`.
+`m (h_out − h_in)/(1 − ξ)` for [`ConstantEfficiency`](@ref), `(1 + α) m w + W0` for
+[`ScrollCompressor`](@ref).
 """
-function compressor_power(c::Compressor, p)
-    s = _compression_state(c, p)
-    return p.m * (s.h_out - s.h_in) / (1 - c.ξ)
-end
+compressor_power(c::Compressor, p) = _compressor_state(c, p).W
