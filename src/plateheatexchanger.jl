@@ -98,3 +98,91 @@ end
 # getfield.(Ref(my_obj), fieldnames(MyStruct))
 #platehex = PlateHeatExchanger(1.,0.2, 0.06)
 # A, L, H, np, ϕ, b, β = getfield.(Ref(platehex), fieldnames(PlateHeatExchanger))
+"""
+    PlateHeatTransfer
+
+Single-phase heat-transfer correlation of a plate heat exchanger channel (secondary fluid side).
+Common interface: [`h_plate`](@ref)`(model, V, phx, (ρ, μ, λ, cp))`, the coefficient per unit of the
+heat-transfer area `phx.A` (which includes the enlargement factor `ϕ`), from the volume flow `V`
+through the channels of one side, the plate geometry and the fluid properties. Parameters of a
+correlation (coefficients, validity range, conventions) are fields of its type. Models:
+[`Wanniarachchi`](@ref) (default), [`MartinLeveque`](@ref), [`PowerLawNusselt`](@ref) (calibrated
+fits, e.g. [`LongoWater`](@ref)). A new correlation: a subtype and an `h_plate` method.
+"""
+abstract type PlateHeatTransfer end
+
+"Wanniarachchi et al. (1995), as [`h_platehex_wanniarachchi`](@ref) (the default)."
+struct Wanniarachchi <: PlateHeatTransfer end
+
+"""
+    MartinLeveque(; c = 0.122, q = 0.374)
+
+Martin (1996), generalized Lévêque equation (VDI Heat Atlas):
+`Nu = c Pr^(1/3) (ξ Re² sin 2β)^q`, `d_h = 2b/ϕ`, `ξ` the friction factor of [`f_Martin`](@ref)
+(heat transfer consistent with the pressure drop), viscosity correction neglected. Laminar and
+turbulent, any chevron angle: the choice for the brine (Pr ≈ 60, Re ≈ 100).
+"""
+struct MartinLeveque{T <: Real} <: PlateHeatTransfer
+    c::T
+    q::T
+end
+MartinLeveque(; c = 0.122, q = 0.374) = MartinLeveque(promote(float(c), float(q))...)
+
+"""
+    PowerLawNusselt(C, m, n; Re_range = (0, Inf))
+
+Calibrated power law of a specific plate (modified Wilson plot, as Longo and co-workers):
+`Nu = C Re^m Pr^n`, `d_h = 2b`, `Re = G d_h/μ` from the channel mass flux `G = ρV/(W b N_c)`, the
+coefficient referred to the projected plate area `L W` (divided by `ϕ` here, for the area `phx.A`).
+`Re_range`: the range of the fit (documentation and [`plate_reynolds`](@ref) checks; not enforced).
+"""
+struct PowerLawNusselt{T <: Real} <: PlateHeatTransfer
+    C::T
+    m::T
+    n::T
+    Re_range::Tuple{T, T}
+end
+PowerLawNusselt(C, m, n; Re_range = (0.0, Inf)) = PowerLawNusselt(promote(float.((C, m, n))...)..., float.(Re_range))
+
+"""
+    LongoWater() -> PowerLawNusselt
+
+Water-side calibration of Longo's brazed plate heat exchanger (Longo & Gasparella 2007, Longo 2010,
+2012: L = 278 mm, W = 72 mm, β = 65°, b = 2 mm, ϕ = 1.24): `Nu = 0.277 Re^0.766 Pr^0.333`,
+`200 < Re < 1200`, `5 < Pr < 10`. For that plate ([`longo_plate`](@ref), the plate of the
+refrigerant correlations `LongoJH`) and water.
+"""
+LongoWater() = PowerLawNusselt(0.277, 0.766, 0.333; Re_range = (200.0, 1200.0))
+
+"""
+    h_plate(model::PlateHeatTransfer, V, phx::PlateHeatExchanger, (ρ, μ, λ, cp)) -> h
+
+Heat-transfer coefficient [W/(m² K)] of the volume flow `V` through the channels of one side of `phx`.
+"""
+h_plate(::Wanniarachchi, V, phx::PlateHeatExchanger, props) = h_platehex_wanniarachchi(V, phx, props)
+
+function h_plate(model::MartinLeveque, V, phx::PlateHeatExchanger, props)
+    ρ, μ, λ, cp = props
+    dh = 2phx.b / phx.ϕ
+    Re = plate_reynolds(V, phx, ρ, μ) / phx.ϕ           # on d_h = 2b/ϕ
+    ξ = f_Martin(Re, phx.β)
+    Nu = model.c * (cp * μ / λ)^(1/3) * (ξ * Re^2 * sind(2phx.β))^model.q
+    return Nu * λ / dh
+end
+
+function h_plate(model::PowerLawNusselt, V, phx::PlateHeatExchanger, props)
+    ρ, μ, λ, cp = props
+    Re = plate_reynolds(V, phx, ρ, μ)
+    return model.C * Re^model.m * (cp * μ / λ)^model.n * λ / (2phx.b) / phx.ϕ
+end
+
+"Reynolds number `ρ v 2b/μ` of the volume flow `V` in the channels of one side (`d_h = 2b`, as [`PowerLawNusselt`](@ref))."
+plate_reynolds(V, phx::PlateHeatExchanger, ρ, μ) = ρ * V / (phx.W * phx.b * (phx.np - 1) / 2) * 2phx.b / μ
+
+"""
+    longo_plate(np) -> PlateHeatExchanger
+
+Longo's brazed plate heat exchanger plate (L = 278 mm flow length, W = 72 mm, b = 2 mm, ϕ = 1.24,
+β = 65°) with `np` plates: the plate of the refrigerant correlations (`LongoJH`, Longo 2010/2012).
+"""
+longo_plate(np::Integer) = PlateHeatExchanger((np - 2) * 0.278 * 0.072 * 1.24, 0.278, 0.072; b = 0.002, ϕ = 1.24, β = 65.0)

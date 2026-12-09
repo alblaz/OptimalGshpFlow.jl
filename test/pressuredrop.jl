@@ -98,3 +98,34 @@ end
     @test h_platehex_wanniarachchi(4e-4, hard, props) > h_platehex_wanniarachchi(4e-4, soft, props)
     @test pressure_drop_evap(4e-4, hard, sf, 274.) > pressure_drop_evap(4e-4, soft, sf, 274.)
 end
+
+# Secondary-side heat transfer of a plate: one interface, h_plate(model, V, phx, props)
+@testset "plate heat transfer models" begin
+    water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
+    T = 305.65
+    props = (water.ρ(T), water.μ(T), water.λ(T), water.cp(T))
+    ρ, μ, λ, cp = props
+    Pr = cp * μ / λ
+    phx = longo_plate(20)
+    @test phx.np == 20 && phx.A ≈ 18 * 0.278 * 0.072 * 1.24 && phx.β == 65.0
+    V = 3.7e-4
+    Re = plate_reynolds(V, phx, ρ, μ)
+    @test Re ≈ ρ * V / (0.072 * 0.002 * 9.5) * 0.004 / μ
+    @test h_plate(Wanniarachchi(), V, phx, props) == h_platehex_wanniarachchi(V, phx, props)
+    # Longo's calibration, per projected area → per heat-transfer area (÷ ϕ)
+    @test h_plate(LongoWater(), V, phx, props) ≈ 0.277 * Re^0.766 * Pr^0.333 * λ / 0.004 / 1.24
+    @test LongoWater().Re_range == (200.0, 1200.0)
+    # Martin's generalized Lévêque, on d_h = 2b/ϕ with Martin's friction factor
+    dh = 0.004 / 1.24
+    Rem = Re / 1.24
+    ξ = OptimalGshpFlow.f_Martin(Rem, 65.0)
+    @test h_plate(MartinLeveque(), V, phx, props) ≈ 0.122 * Pr^(1/3) * (ξ * Rem^2 * sind(130))^0.374 * λ / dh
+    @test (@inferred h_plate(MartinLeveque(), V, phx, props)) isa Float64
+    @test (@inferred h_plate(LongoWater(), V, phx, props)) isa Float64
+    # the evaporator U value takes the model (default unchanged)
+    r = SPL_R290
+    pe = 4.7e5
+    U0, hs0, _ = OptimalGshpFlow.evaporator_uvalue_twophase(T, V, 5e3, pe, 0.8, water, r, phx)
+    U1, hs1, _ = OptimalGshpFlow.evaporator_uvalue_twophase(T, V, 5e3, pe, 0.8, water, r, phx, MartinLeveque())
+    @test hs0 == h_plate(Wanniarachchi(), V, phx, props) && hs1 == h_plate(MartinLeveque(), V, phx, props) && U1 != U0
+end
