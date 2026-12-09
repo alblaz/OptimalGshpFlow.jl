@@ -67,7 +67,8 @@ unconstrained solvers can be used.
 | 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`, now `refrigerant_sizing.jl`; results below) | merged (#83) |
 | 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | merged (#84) |
 | 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | merged (#85) |
-| 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | PR |
+| 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | merged (#86; subcooling results corrected in 11c) |
+| 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -83,8 +84,9 @@ Focus on the heat pump model (user, 2026-12-08; borehole sizing, step 10, postpo
 order agreed: (1) compressor model, done in 11a; (2) condenser subcooling and (3) the water side
 (heating curve for the inlet temperature), done in 11b (water pump in COP1 still open); (4) internal heat exchanger
 (suction gas / liquid line); (5) pressure drops outside the evaporator (condenser, suction and
-discharge lines); (6) part load and control (inverter speed vs on/off, SCOP; needs speed in the
-compressor model); (7) refrigerant charge estimate (IEC 60335-2-40 limits for R290).
+discharge lines); (6) part load and control, done in 11c; (6b) expansion valve model with its limits
+(electronic: minimum stable superheat; thermostatic: superheat rising with the load, capacity limit;
+legacy systems), keeping the constant superheat as default (user, 2026-12-09); (7) refrigerant charge estimate (IEC 60335-2-40 limits for R290).
 Longo 2012 (R290 vaporisation in a BPHE) is now in `assets/docs/`: candidate fit for `LONGO_FITS`.
 
 ## Next steps (2026-12-03)
@@ -1578,20 +1580,19 @@ efficiency, saturated liquid, water in at 30 °C):
 |---|---|---|---|---|
 | baseline | 4.755 | 3.985 | 3.636 | 0.986 / 0.622 / 0.528 |
 | scroll compressor | +0.4 % | +1.5 % | +0.6 % | 0.970 / 0.624 / 0.546 |
-| subcooling 2 K | −0.8 % | −0.6 % | −0.6 % | 0.989 / 0.623 / 0.529 |
-| subcooling 5 K | −2.3 % | −2.2 % | −2.3 % | 0.995 / 0.630 / 0.542 |
+| subcooling 2 K | +0.9 % | +0.9 % | +1.0 % | 0.990 / 0.623 / 0.530 |
+| subcooling 5 K | +1.7 % | +1.7 % | +1.5 % | 0.996 / 0.632 / 0.543 |
 | heating curve | +24.9 % | +6.9 % | 0.0 % | 1.002 / 0.625 / 0.528 |
-| all (scroll, 2 K, heating curve) | +17.1 % | +7.2 % | +0.0 % | 0.977 / 0.622 / 0.548 |
+| all (scroll, 2 K, heating curve) | +18.8 % | +8.8 % | +1.6 % | 0.978 / 0.622 / 0.548 |
 - The water inlet temperature (the building side) dominates: −8 K of water inlet at mild weather
   gives +25 % COP1 (condensing 36.6 → 28.7 °C). At the design day the heating curve meets the 30 °C
   of the baseline: no effect.
-- Subcooling lowers COP1 here: with a fixed area the flooded zone takes area from condensation and
-  the condensing pressure rises (+0.2 K for 2 K, +0.6–0.9 K for 5 K), more than the gain in specific
-  heat; with a 5 K water rise there is little to gain from subcooling. For this machine the charge
-  should keep subcooling small (a heating application with a large water temperature rise would
-  differ).
+- Subcooling raises COP1 slightly (+0.9 % for 2 K, +1.5–1.7 % for 5 K): the subcooled liquid gives
+  more heat per kg (Q1 +1–3 %); the flooded zone takes area from condensation and raises the
+  condensing temperature (+0.2 K for 2 K, +0.6–0.9 K for 5 K), which costs less. (Corrected in 11c:
+  the first version of this table took Q1 = Qd + Qc without the subcooling duty and showed a loss.)
 - Interaction: with the heating curve the pressure ratio at mild weather is low (≈ 2), where the
-  scroll over-compresses (built-in ratio ≈ 4): "all" gains +17 % at 8 °C against +25 % for the
+  scroll over-compresses (built-in ratio ≈ 4): "all" gains +19 % at 8 °C against +25 % for the
   heating curve alone. Effects do not add; the compressor's built-in ratio matters at low lift.
 - The optimal brine flow hardly moves with any of these condenser-side effects (±0.03 × design): the
   heat pump–borehole result (optimal flow) is robust to them; they shift the COP level.
@@ -1599,3 +1600,48 @@ efficiency, saturated liquid, water in at 30 °C):
   or inverter, item 6); R454C not run yet. Cost: 719 s, almost all compilation: each combination of
   compressor model and condenser type (ΔTsub 0 or > 0) is a new system type (≈ 3 min each with
   Clapeyron); run cases in one session and reuse it.
+## `feature/part-load` (11c, 2026-12-09)
+User decisions: speed dependence from the literature (Dardenne et al. 2015, Cuevas et al. 2010 in
+`assets/docs/`), SMHI climate data, inverter and on/off.
+
+Library: `ScrollCompressor(…; speed = 1, η_drive = 1)`, `with_speed` (same type: nothing
+recompiled). As Dardenne et al. 2015 (measured 40–100 Hz scroll): leakage through a fixed area,
+independent of the speed (`η_vol = 1 − c (π − 1)^n / speed`), torque loss ∝ speed
+(`W = ((1 + α) m w + W0 speed)/η_drive`), displacement ∝ speed. Fixes: B17 (CoolProp transport of a
+vapour at its dew point threw: the phase is now imposed, `specify_phase`, when `phase` is given;
+test first), and a non-finite CoolProp input returns NaN (a solver iterate) instead of an error.
+Examples: `condenser_duty` in `examples/cycle.jl` (Q1 with the subcooling duty: fixes the 11b table).
+
+Climate: `examples/data/stockholm_bins.csv`, hours per 1 K bin, Stockholm-Observatoriekullen (SMHI
+98230), 2006–2025, T ≤ 16 °C: 7196 h/year, minimum −21 °C (SMHI open data, CC BY 4.0).
+
+`examples/part_load.jl`: each bin → heating curve (load q, water inlet = return) and season line
+(Tb, clamped −5…9 °C); demand `q Q_design`, `Q_design` = heat output at the design day (−18 °C, Tb
+−5 °C, water 30 °C, nominal speed, design brine flow) = 5487 W. Inverter (η_drive 0.97): speed for
+the demand (Newton on Q1), 0.3–1.2, cycling at 0.3 below; on/off: nominal speed, run fraction.
+Brine flow: the best of 0.3:0.1:1.4 per bin and mode; pumps run with the compressor; no cycling
+losses, no standby. A solve or post-processing that throws (diverging iterate) counts as a failed
+point (`safe_solve`, `part_point`). Cost ≈ 10 min (R290).
+
+R290, Stockholm season (12 748 kWh of heat):
+| mode | SCOP | electricity | brine pumps | backup |
+|---|---|---|---|---|
+| inverter | 5.71 | 2232 kWh | 47 kWh | 0 |
+| on/off | 4.92 | 2591 kWh | 78 kWh | ≈ 0 |
+
+| outdoor °C | Tb | water in | demand W | inverter speed / run / Vf* / COP | on/off run / Vf* / COP |
+|---|---|---|---|---|---|
+| −20 | −5.0 | 30.6 | 5801 | 1.09 / 1 / 0.6 / 3.45 | 1 / 0.9 / 3.09 |
+| −8 | −0.4 | 27.1 | 3920 | 0.61 / 1 / 0.5 / 4.54 | 0.64 / 0.6 / 4.25 |
+| 0 | 3.4 | 24.9 | 2665 | 0.35 / 1 / 0.4 / 5.57 | 0.39 / 0.7 / 4.78 |
+| 8 | 7.1 | 22.6 | 1411 | 0.30 / 0.54 / 0.4 / 6.49 | 0.18 / 1.0 / 5.42 |
+- Inverter +16 % SCOP over on/off (steady state, no cycling losses: the real gap is larger). At part
+  speed the exchangers run at smaller temperature differences (warmer evaporation, colder
+  condensation), which outweighs the larger relative leakage and the drive loss.
+- Brine flow: with the inverter the optimal flow follows the speed (0.6 → 0.4 × design: less heat
+  extracted, so a lower flow, laminar most of the season); seasonal pump energy 47 kWh against
+  78 kWh on/off (optimal 0.6–1.0 at full speed). The optimal brine flow depends on the control: with
+  an inverter it should be modulated with the speed.
+- Caveats: steady state; no cycling losses (EN 14825 degradation factor), standby or defrost; the
+  speed dependence is the literature form, not fitted to a variable-speed R290 compressor; the flow
+  grid's lower end (0.3) is close to the inverter optimum (0.4); R454C not run.

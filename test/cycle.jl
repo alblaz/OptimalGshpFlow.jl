@@ -77,6 +77,16 @@ end
         @test m / (ρ_pT(r, pe, Tsu; phase = :vapor) * sc.Vs) ≈ ηS atol = 0.015
         @test vapour_T_ph(r, pc, st.h_out) ≈ 273.15 + td atol = 1.0
     end
+    # speed (Dardenne et al. 2015): leakage independent of the speed, torque loss ∝ speed
+    let pe = OptimalGshpFlow._p_dew(r, 268.15), pc = OptimalGshpFlow._p_dew(r, 308.15), half = with_speed(sc, 0.5)
+        m1, mh = compressor_mass_flow(sc, r, pe, 271.65, 0.0, pc), compressor_mass_flow(half, r, pe, 271.65, 0.0, pc)
+        η1, ηh = volumetric_efficiency(sc, pe, pc), volumetric_efficiency(half, pe, pc)
+        @test mh / m1 ≈ 0.5 * ηh / η1 rtol = 1e-12
+        @test 1 - ηh ≈ 2 * (1 - η1) rtol = 1e-12
+        @test typeof(half) == typeof(sc)
+        w1, wh = compressor_state(sc, r, pe, 271.65, 0.0, pc, m1).W, compressor_state(half, r, pe, 271.65, 0.0, pc, mh).W
+        @test wh - sc.W0 / 2 ≈ (w1 - sc.W0) * mh / m1 rtol = 1e-10
+    end
     # built-in-volume state: (T, v) Newton (Clapeyron) and (p, T) Newton (any refrigerant) agree
     cla = ClapeyronRefrigerant("R290")
     pe, pc = p_sat(cla, 268.15), p_sat(cla, 313.15)

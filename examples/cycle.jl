@@ -36,6 +36,9 @@ function cycle_system(r; Vf = 1.0, Tb = TB, Tw_in = TW_IN, design = refrigerant_
     return heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = Tw_in)
 end
 
+# heat output of the condenser: desuperheating + condensation (+ subcooling, if the zone exists)
+condenser_duty(x) = x.Qd + x.Qc + (haskey(x, :Qs) ? x.Qs : zero(x.Qc))
+
 # scroll compressor of the machine (semi-empirical, `ScrollCompressor`, fitted to the R290 scroll
 # ZB12KCU): displacement such that its volume flow at the design point (dew 0 °C, 3.5 K superheat,
 # condensing at TCOND) is the machine's `Vref`, so that it delivers the design mass flow there
@@ -63,7 +66,7 @@ function cycle_point(S, u)
     es = evaporator_solution(evaporator, ph.evaporator, port_values(S, u, :evaporator))
     bs = borehole_solution(borehole, port_values(S, u, :borehole))
     W = compressor_power(compressor, port_values(S, u, :compressor))
-    Q1, Q2 = ph.condenser.Qd + ph.condenser.Qc, ph.evaporator.Qe + ph.evaporator.Qsup
+    Q1, Q2 = condenser_duty(ph.condenser), ph.evaporator.Qe + ph.evaporator.Qsup
     P = pump_power(es, bs, BRINE_PROPS)
     return (Te = T_dew(r, n.p_suc), T_bubble = T_bubble(r, n.pc), T_dew = T_dew(r, n.pc), Tdis = vapour_T_ph(r, n.pc, n.h_dis),
             Tw_out = n.Tw_out, Ts_out = n.T_cold, m = n.m, Q1 = Q1, Q2 = Q2, W = W, Ppump = P, COP1 = Q1 / (W + P),

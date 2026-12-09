@@ -1,0 +1,161 @@
+#= Part load and control (heat pump item 4, step 11c, user 2026-12-09): inverter vs on/off over a
+Stockholm heating season, with the optimal brine flow at each operating point.
+
+- Climate: hours per 1 K bin of the outdoor temperature, Stockholm-Observatoriekullen (SMHI
+  98230), 2006–2025, T ≤ 16 °C (`examples/data/stockholm_bins.csv`).
+- Each bin: the heating curve (`HeatingCurve`, `examples/effects.jl`) gives the relative load q and
+  the water inlet (return) temperature; the season line gives the borehole wall temperature Tb
+  (inverse of `SeasonHeatingCurve`, Tb clamped to −5…9 °C). Heat demand `q Q_design`, with `Q_design`
+  the heat output of the machine at the design day (−18 °C, Tb −5 °C, water in 30 °C, nominal speed,
+  design brine flow).
+- Inverter: the scroll speed (`with_speed`) that delivers the demand, Newton on Q1(speed) (Q1 ≈
+  proportional to the speed), within `SPEED_RANGE`; below the minimum it cycles at the minimum speed
+  (run fraction), above the maximum an electric backup heater (COP 1) covers the rest.
+- On/off: nominal speed, run fraction = demand / Q1; backup heater above full capacity.
+- Brine flow: the best of `PART_FLOWS` for each bin and mode (energy per delivered heat). Pumps run
+  with the compressor. No cycling losses, no standby or crankcase heater (steady state).
+SCOP = heat demand / (compressor + brine pumps + backup) over the season.
+
+Usage:
+    include("examples/part_load.jl")
+    r290 = ClapeyronRefrigerant("R290")
+    pl = part_load_season(r290); report_part_load(pl)
+=#
+include(joinpath(@__DIR__, "effects.jl"))
+
+const SPEED_RANGE = (0.3, 1.2)
+const PART_FLOWS = 0.3:0.1:1.4
+const DRIVE_EFFICIENCY = 0.97          # frequency converter of the inverter compressor
+
+function read_bins(path = joinpath(@__DIR__, "data", "stockholm_bins.csv"))
+    rows = [split(l, ',') for l in eachline(path) if !startswith(l, '#') && !startswith(l, 'T')]
+    return [(TOut = 273.15 + parse(Float64, a), hours = parse(Float64, b)) for (a, b) in rows]
+end
+
+# borehole wall temperature of the season line at the outdoor temperature (inverse of SeasonHeatingCurve)
+function season_Tb(s::SeasonHeatingCurve, TOut; Tb_max = 273.15 + 9)
+    Tb = s.Tb_cold + (TOut - s.TOut_cold) * (s.Tb_warm - s.Tb_cold) / (s.TOut_warm - s.TOut_cold)
+    return clamp(Tb, s.Tb_cold, Tb_max)
+end
+
+# a diverging iterate can throw inside the property code (e.g. a negative base to a fractional power):
+# a failed solve, as a non-converged one
+function safe_solve(S, u0)
+    try
+        return cycle_solve(S, u0)
+    catch e
+        e isa InterruptException && rethrow()
+        return (ok = false, u = u0, iterations = 0)
+    end
+end
+
+# one closed-cycle point; warm start from `u0` (same system size), else the default guess
+function part_point(r, sc, Tb, Tw_in, Vf, u0)
+    try
+        return _part_point(r, sc, Tb, Tw_in, Vf, u0)
+    catch e                                        # non-physical point (post-processing): no point
+        e isa InterruptException && rethrow()
+        return nothing
+    end
+end
+function _part_point(r, sc, Tb, Tw_in, Vf, u0)
+    S = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = Tw_in, compressor_model = sc)
+    s = u0 === nothing ? (ok = false, u = Float64[]) : safe_solve(S, u0)
+    s.ok || (s = safe_solve(S, cycle_guess(S, Tb)))
+    s.ok || return nothing
+    c = cycle_point(S, s.u)
+    return (u = s.u, Q1 = c.Q1, W = c.W, P = c.Ppump, ok = isempty(c.issues))
+end
+
+# speed delivering the demand Q (Newton on Q1 ∝ speed, ≤ 6 steps, 0.1 %); nothing if no solution
+function speed_for(r, sc, Tb, Tw_in, Vf, Q, u0; speed0 = 1.0)
+    f, p = speed0, nothing
+    for _ in 1:6
+        p = part_point(r, with_speed(sc, f), Tb, Tw_in, Vf, u0)
+        p === nothing && return nothing
+        u0 = p.u
+        abs(p.Q1 / Q - 1) < 1e-3 && return (speed = f, p...)
+        f *= Q / p.Q1
+    end
+    return (speed = f, p...)
+end
+
+"""
+    bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), season = SeasonHeatingCurve())
+
+Best operation over `PART_FLOWS` of one climate bin (`mode` `:inverter` or `:onoff`): delivered
+demand, energy use per hour (compressor, brine pumps, backup), run fraction, speed, optimal flow.
+"""
+function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), season = SeasonHeatingCurve(), u0 = nothing)
+    h = hc(bin.TOut)
+    Q = h.q * Qd
+    Tb, Tw_in = season_Tb(season, bin.TOut), h.TRet
+    Q ≤ 0 && return (TOut = bin.TOut, Tb = Tb, Tw_in = Tw_in, Q = 0.0, E = 0.0, Eh = 0.0, Ep = 0.0, Eb = 0.0, run = 0.0, speed = 0.0,
+                     Vf = NaN, u = u0)
+    fmin, fmax = SPEED_RANGE
+    best = nothing
+    for Vf in PART_FLOWS
+        p = if mode === :inverter
+            q = speed_for(r, sc, Tb, Tw_in, Vf, Q, u0)
+            q === nothing ? nothing :
+            q.speed < fmin ? (s = part_point(r, with_speed(sc, fmin), Tb, Tw_in, Vf, q.u); s === nothing ? nothing : (speed = fmin, s...)) :
+            q.speed > fmax ? (s = part_point(r, with_speed(sc, fmax), Tb, Tw_in, Vf, q.u); s === nothing ? nothing : (speed = fmax, s...)) : q
+        else
+            s = part_point(r, sc, Tb, Tw_in, Vf, u0); s === nothing ? nothing : (speed = sc.speed, s...)
+        end
+        (p === nothing || !p.ok) && continue
+        u0 = p.u
+        run = min(1.0, Q / p.Q1)                      # run fraction (cycling below the demand)
+        Eb = max(0.0, Q - p.Q1)                       # backup heater [W]
+        E = run * (p.W + p.P) + Eb                    # mean electric power [W]
+        (best === nothing || E < best.E) &&
+            (best = (TOut = bin.TOut, Tb = Tb, Tw_in = Tw_in, Q = Q, E = E, Eh = run * p.W, Ep = run * p.P, Eb = Eb, run = run,
+                     speed = p.speed, Vf = Vf, u = p.u))
+    end
+    return best
+end
+
+"""
+    part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), log = devnull) -> NamedTuple
+
+Design heat output `Qd` (nominal speed, design day) and, for each mode, the operation in every bin.
+"""
+function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc = HeatingCurve(), season = SeasonHeatingCurve(),
+                          log = devnull)
+    sc = ScrollCompressor(; Vs = scroll_model(r).Vs, η_drive = DRIVE_EFFICIENCY)
+    sc_fixed = ScrollCompressor(; Vs = sc.Vs)
+    Tb_d, Tw_d = season.Tb_cold, hc(hc.TOut_nominal).TRet
+    d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing)
+    Qd = d.Q1
+    _log(log, r.name, ": design heat output ", round(Qd), " W")
+    res = map(modes) do mode
+        u0 = d.u
+        ops = []
+        for b in sort(bins; by = b -> b.TOut)          # cold to warm: warm starts follow the season
+            _log(log, r.name, " ", mode, " ", b.TOut - 273.15)
+            # on/off: fixed-speed compressor, no frequency converter
+            o = bin_operation(r, mode === :inverter ? sc : sc_fixed, b, Qd; mode = mode, hc = hc, season = season, u0 = u0)
+            o === nothing && (@warn "$(r.name) $mode: no operating point at $(b.TOut - 273.15) °C"; continue)
+            push!(ops, (o..., hours = b.hours))
+            o.u === nothing || (u0 = o.u)
+        end
+        mode => ops
+    end
+    return (name = r.name, Qd = Qd, modes = res)
+end
+
+function report_part_load(pl)
+    @printf("%s: design heat output %.0f W (nominal speed, −18 °C)\n", pl.name, pl.Qd)
+    for (mode, ops) in pl.modes
+        Q = sum(o.Q * o.hours for o in ops); E = sum(o.E * o.hours for o in ops)
+        Ep = sum(o.Ep * o.hours for o in ops); Eb = sum(o.Eb * o.hours for o in ops)
+        @printf("%-9s SCOP %.3f | heat %6.0f kWh, electricity %5.0f kWh (brine pumps %4.0f, backup %4.0f)\n", mode, Q / E,
+                Q / 1e3, E / 1e3, Ep / 1e3, Eb / 1e3)
+        @printf("  %6s %6s %6s %7s %6s %5s %5s %6s\n", "TOut", "Tb", "Tw_in", "demand", "speed", "run", "Vf*", "COP")
+        for o in ops
+            round(Int, o.TOut - 273.15) % 4 == 0 || continue
+            @printf("  %6.1f %6.1f %6.1f %7.0f %6.2f %5.2f %5.2f %6.2f\n", o.TOut - 273.15, o.Tb - 273.15, o.Tw_in - 273.15, o.Q,
+                    o.speed, o.run, o.Vf, o.E > 0 ? o.Q / o.E : NaN)
+        end
+    end
+end
