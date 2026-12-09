@@ -1711,6 +1711,13 @@ Next (user, 2026-12-09): plate heat exchanger sizing against commercial units (w
 the nominal flow, plate count and size of a 6–8 kW R290 heat pump), then a Δp or velocity bound in
 the sizing (as G ≥ 5 on the refrigerant side). Still to check: Wanniarachchi as implemented has no
 surface-enlargement factors (φ^0.661 laminar, φ^(1−m) turbulent in the paper).
+CI of #89 (Linux, Julia 1 and 1.10) failed in the scroll-compressor cycle test (passes on macOS):
+`issorted(cp.a)` of `condenser_profiles` with subcooling. Pre-existing (9g/11b): the profiles broadcast
+over `s = range(0, 1, n)`, which gives ranges in extended precision (`StepRangeLen`/`TwicePrecision`);
+their last point can exceed the next zone's start by an ulp (12.7 % of random zone boundaries).
+B18 changed the solution's last bits and the CI platform hit such a case. Fixed with `s` a `Vector`
+(`evaporator_profiles`, `condenser_profiles`); test: sorted coordinates over a grid of zone boundaries.
+
 ## `feature/commercial-plate-sizing` (12, 2026-12-09)
 Started from the user's remark that the condenser Δp of 11d (0.2 kPa, 1.8 after B18) is far below
 commercial units: the 9i sizing (pinch only) is not compatible with commercial heat exchangers.

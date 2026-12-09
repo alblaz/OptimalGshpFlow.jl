@@ -371,7 +371,7 @@ function evaporator_profiles(c::Evaporator, x, p; n::Integer = 100)
     xs, Te, Tr_in, N, φ = x.xs, zn.twophase.Te, zn.twophase.Tr_in, zn.twophase.NTU, zn.twophase.φ
     glide = φ * x.Qe / zn.twophase.Cs
     ΔTp = Te - Tr_in - glide                       # saturation shift of the pressure drop
-    s = range(0, 1, n)
+    s = collect(range(0, 1, n))     # a Vector: broadcasting over a range gives ranges (extended precision), whose ends miss the next zone start by an ulp
     # two-phase zone: w = NTU [D₀ E₁(s) − ΔT_p E₂(s)], E₁ = ∫₀ˢ e^{βt}, E₂ = ∫₀ˢ E₁, β = (1 − φ) NTU
     β = (1 - φ) * N
     E1(t) = abs(β * t) < 1e-6 ? t + β * t^2 / 2 : expm1(β * t) / β

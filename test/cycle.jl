@@ -49,6 +49,11 @@
     cp = condenser_profiles(cond, x.condenser, port_values(S, u, :condenser); n = 20)
     @test ep.end_error < 1e-8 && cp.end_error < 1e-8
     @test length(ep.a) == length(cp.a) == 40 && issorted(ep.a) && issorted(cp.a)
+    # area coordinates sorted for any zone boundary: broadcasting over the range `s` gave ranges
+    # (extended precision), whose ends missed the next zone's start by an ulp (≈ 1 in 8 cases)
+    pe, pc = port_values(S, u, :evaporator), port_values(S, u, :condenser)
+    @test count(f -> !issorted(evaporator_profiles(evap, merge(x.evaporator, (xs = f,)), pe; n = 20).a), 0.05:0.0071:0.95) == 0
+    @test count(f -> !issorted(condenser_profiles(cond, merge(x.condenser, (xd = f,)), pc; n = 20).a), 0.05:0.0071:0.95) == 0
     # monotonic up to rounding: zones meet at T_dew / Ts_m only to ~1e-13 K (flat condensation of R290)
     @test all(diff(cp.Tr) .< 1e-9) && all(diff(cp.Tw) .< 1e-9) && all(diff(ep.Ts) .> -1e-9)
     @test all(cp.Tr .> cp.Tw) && all(ep.Ts .> ep.Tr)
@@ -129,6 +134,9 @@ end
     @test 0 < xc.ysub < 1 && n.Tw_in < xc.Tw_s < xc.Tw_m < n.Tw_out
     cp = condenser_profiles(cond, xc, port_values(S, u, :condenser); n = 20)
     @test cp.end_error < 1e-8 && length(cp.a) == 60 && issorted(cp.a) && cp.xd < cp.xsub < 1
+    pc = port_values(S, u, :condenser)
+    @test count(!issorted(condenser_profiles(cond, merge(xc, (xd = f, ysub = g)), pc; n = 20).a)
+                for f in 0.05:0.031:0.35, g in 0.01:0.013:0.2) == 0
     @test cp.Tr[end] ≈ T_bubble(r, n.pc) - 3.0 atol = 1e-8
     @test all(cp.Tr .> cp.Tw) && all(diff(cp.Tw) .< 1e-9)
 end
