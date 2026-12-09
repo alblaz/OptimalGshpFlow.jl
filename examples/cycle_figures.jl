@@ -9,8 +9,8 @@ borehole wall temperatures `TBS` (continuation in Tb, warm to cold), and for a f
   water) against the area fraction from the refrigerant inlet (library `evaporator_profiles`,
   `condenser_profiles`);
 - energy: heat from the ground (two-phase + superheat zones), electricity (compressor, brine pumps
-  of the borehole and of the evaporator), heat to the water (desuperheating + condensation).
-Water-side pump of the condenser not modelled (as COP1 of the study: brine pumps only).
+  of the borehole and of the evaporator, water pump of the condenser side), heat to the water
+  (desuperheating + condensation).
 
 Folders (`examples/figures/cycle/`, not tracked by git):
     <refrigerant>/Tb_+08C/  ph.png, profiles.png, energy.png, overview.png   one operating point
@@ -61,9 +61,10 @@ function cycle_snapshot(S, u; n = 60)
               suction = (p = pe, h = h_pT(r, pe, nd.T_suc; phase = :vapor), T = nd.T_suc))
     W = compressor_power(compressor, port_values(S, u, :compressor))
     P_bh, P_ev = pumping_power(bs, BRINE_PROPS, ηPUMP), pumping_power(es, BRINE_PROPS, ηPUMP)
+    P_w = pumping_power(condenser, pv_c, ηPUMP)
     E = (Qe = ph.evaporator.Qe, Qsup = ph.evaporator.Qsup, Qd = ph.condenser.Qd, Qc = ph.condenser.Qc,
-         W = W, P_borehole = P_bh, P_evaporator = P_ev)
-    Q1, Q2, P = E.Qd + E.Qc, E.Qe + E.Qsup, P_bh + P_ev
+         W = W, P_borehole = P_bh, P_evaporator = P_ev, P_water = P_w)
+    Q1, Q2, P = E.Qd + E.Qc, E.Qe + E.Qsup, P_bh + P_ev + P_w
     return (name = r.name, r = r, Tb = nd.Tb, Vs = evaporator.Vs, states = states,
             nodes = (T_cold = nd.T_cold, T_warm = nd.T_warm, Tw_in = nd.Tw_in, Tw_out = nd.Tw_out),
             evap = evaporator_profiles(evaporator, ph.evaporator, pv_e; n = n),
@@ -193,6 +194,7 @@ const ENERGY_PARTS = (
     (key = :W, bar = 2, label = "compressor", color = :black),
     (key = :P_borehole, bar = 2, label = "pump, borehole", color = :purple),
     (key = :P_evaporator, bar = 2, label = "pump, evaporator", color = :orchid),
+    (key = :P_water, bar = 2, label = "pump, condenser water", color = :teal),
     (key = :Qc, bar = 3, label = "condensation → water", color = :darkorange),
     (key = :Qd, bar = 3, label = "desuperheating → water", color = :gold))
 
@@ -241,7 +243,7 @@ function vs_tb_figure(sweeps...; title = join((first(s).name for s in sweeps), "
     Label(f[0, :], string(title, ": closed cycle at the design brine flow"); fontsize = 16, font = :bold, tellwidth = false)
     aq = Axis(f[1, 1]; ylabel = "heat [kW]", title = "Heat flows")
     ap = Axis(f[1, 2]; ylabel = "compressor [W]", title = "Electricity")
-    ap2 = Axis(f[1, 2]; ylabel = "brine pumps [W]", yaxisposition = :right, ylabelcolor = :purple,
+    ap2 = Axis(f[1, 2]; ylabel = "pumps [W]", yaxisposition = :right, ylabelcolor = :purple,
                yticklabelcolor = :purple, ytickcolor = :purple)
     hidespines!(ap2); hidexdecorations!(ap2); hideydecorations!(ap2; label = false, ticklabels = false, ticks = false)
     linkxaxes!(ap, ap2)
@@ -257,7 +259,7 @@ function vs_tb_figure(sweeps...; title = join((first(s).name for s in sweeps), "
         lines!(ap, tb, [s.energy.W for s in sw]; color = :black, linestyle = ls)
         lines!(ap2, tb, [s.P for s in sw]; color = :purple, linestyle = ls)
         append!(pel, [LineElement(color = :black, linestyle = ls), LineElement(color = :purple, linestyle = ls)])
-        append!(plab, ["compressor, $nm", "brine pumps (right axis), $nm"])
+        append!(plab, ["compressor, $nm", "pumps (right axis), $nm"])
         lines!(ac, tb, [s.COP1 for s in sw]; color = :firebrick, linestyle = ls, label = "COP1, $nm")
         lines!(ac, tb, [s.COP2 for s in sw]; color = :gray40, linestyle = ls, label = "COP2, $nm")
         lines!(at, tb, [s.states.discharge.T - C2K for s in sw]; color = :firebrick, linestyle = ls, label = "discharge, $nm")

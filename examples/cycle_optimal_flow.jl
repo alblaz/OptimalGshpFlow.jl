@@ -5,7 +5,8 @@ and liquid enthalpy from a convention) redone on the closed cycle of `examples/c
 (`heatpump_cycle`: the condensing pressure from the water side, floor heating water in at 30 °C,
 fixed water flow). Same grids (`FLOWS`, `TBS`), same machine (`refrigerant_design(r)`), same
 optimum (`optimum`: parabola through the best grid point). COP1 = Q1 / (W + Ppump), COP2 = Q2 / (W + Ppump),
-Ppump: brine side only (borehole and evaporator), as the open study.
+Ppump: brine (borehole and evaporator) and, since the water-pump branch, the condenser water side
+(`Pbrine`, `Pwater`); the open study has the brine side only.
 
 Usage:
     include("examples/cycle_optimal_flow.jl")
