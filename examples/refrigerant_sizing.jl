@@ -63,7 +63,9 @@ const STUDY_MACHINE = machine(EVAPORATOR_PLATES, 0.5, CONDENSER_PLATES, 0.5, ΔT
 function sizing_rows(r, mc; Tbs = SIZING_TBS, log = devnull)
     _log(log, r.name, ": ", mc)
     ephx, cphx = study_plates(mc.ne; L = mc.Le), study_plates(mc.nc; L = mc.Lc)
-    res = study_cycle_tb(r; Tbs = Tbs, evaporator_phx = ephx, condenser_phx = cphx, ΔTsup = mc.ΔTsup, log = log)
+    sp = MACHINES.study_pinch                     # study plates: their correlations and water flow (10b, 10c)
+    res = study_cycle_tb(r; Tbs = Tbs, evaporator_phx = ephx, condenser_phx = cphx, ΔTsup = mc.ΔTsup, log = log,
+                         brine_htc = sp.brine_htc, water_htc = sp.water_htc, water_Vs = sp.Vw)
     rows = [(mc..., A = ephx.A + cphx.A, Tb = c.Tb, Vf = c.COP1.Vf, COP1 = c.COP1.value, at_bound = c.COP1.at_bound,
              Te = c.COP1.row.Te, T_dew = c.COP1.row.T_dew, Q1 = c.COP1.row.Q1, W = c.COP1.row.W, Ppump = c.COP1.row.Ppump,
              m = c.COP1.row.m) for c in res]

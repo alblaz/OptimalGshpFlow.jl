@@ -31,7 +31,8 @@ end
 """
     study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = refrigerant_design(r),
                    condensation = LongoJH(), bh = BOREHOLE, evaporator_phx = PHX, condenser_phx = CPHX,
-                   ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, log = devnull) -> Vector
+                   ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, log = devnull,
+                   brine_htc = BRINE_HTC, water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs) -> Vector
 
 `Tw_in`: the water inlet temperature [K], or a function of the borehole wall temperature (e.g. a
 [`SeasonHeatingCurve`](@ref) of `examples/effects.jl`). The flow sweep of the closed cycle for each
@@ -41,10 +42,12 @@ flow. One entry per `Tb`: `(Tb, rows, COP1, COP2)` with the optima of `optimum`,
 """
 function study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = refrigerant_design(r),
                         condensation = LongoJH(), bh = BOREHOLE, evaporator_phx = PHX, condenser_phx = CPHX,
-                        ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, log = devnull)
+                        ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, log = devnull,
+                        brine_htc = BRINE_HTC, water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs)
     hp(Vf, Tb) = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = water_inlet(Tw_in, Tb), design = design, condensation = condensation, bh = bh,
                                evaporator_phx = evaporator_phx, condenser_phx = condenser_phx, ΔTsup = ΔTsup,
-                               compressor_model = compressor_model, ΔTsub = ΔTsub)
+                               compressor_model = compressor_model, ΔTsub = ΔTsub, brine_htc = brine_htc, water_htc = water_htc,
+                               water_Vs = water_Vs)
     Vf1 = float(first(flows))
     u0 = cycle_guess(hp(Vf1, first(Tbs)), first(Tbs))
     _log(log, r.name, ": continuation in Tb")
