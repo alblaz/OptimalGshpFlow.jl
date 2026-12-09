@@ -201,7 +201,7 @@ the far ends of the integrated profiles and the solution (`Td`, `Tw_m`, `Tw_in`)
 """
 function condenser_profiles(c::Condenser, x, p; n::Integer = 100)
     z = _condenser_zones(c, x, p)
-    s = range(0, 1, n)
+    s = collect(range(0, 1, n))     # a Vector: broadcasting over a range gives ranges (extended precision), whose ends miss the next zone start by an ulp
     # desuperheating zone
     d = z.desuperheat
     NTUw = d.NTU
