@@ -11,7 +11,7 @@
     end
     @test dderivative(q -> surface_tension(r, q), p) < 0          # σ falls with T (and p)
 
-    phx = PlateHeatExchanger(1.1, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+    phx = PlateHeatExchanger(1.1, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
     ρl, ρv, σ = ρ_bubble(r, p), ρ_dew(r, p), surface_tension(r, p)
     m = 0.02
     G = m / (phx.W * phx.b * (phx.np - 1)/2)
@@ -23,7 +23,7 @@
     # Amalfi et al. 2016 (part 2 eqs. 7-8, part 1 eq. 18)
     dh = 2phx.b/phx.ϕ
     We = G^2*dh/(ρm*σ); Bd = (ρl - ρv)*9.81*dh^2/σ
-    f = (2.125*(30/70)^9.993 + 0.955) * 15.698 * We^-0.475 * Bd^0.255 * (ρl/ρv)^-0.571
+    f = (2.125*(60/70)^9.993 + 0.955) * 15.698 * We^-0.475 * Bd^0.255 * (ρl/ρv)^-0.571
     @test friction_pressure_drop(Amalfi2016(), phx, G, xm, ρl, ρv, σ, 0.4) ≈ 2f*0.4*G^2/(dh*ρm)
 
     # Longo-type fit: Δp_f = ζ G²/(2ρm) on its own plate, scaled with L/(2b) on another one
@@ -41,7 +41,7 @@
     @test d.gravity ≈ homogeneous_density(ρl, ρv, 0.65) * 9.81 * 0.4
     @test twophase_pressure_drop(Amalfi2016(), r, phx, m, p, 0.3, 1.0; L = 0.4, gravity = false).gravity == 0
     @test vapour_pressure_drop(phx, m, 5., 8e-6, 0.1) ≈
-          OptimalGshpFlow.f_Martin(G*dh/8e-6, 30.) * 0.1/dh * G^2/(2*5.)
+          OptimalGshpFlow.f_Martin(G*dh/8e-6, 60.) * 0.1/dh * G^2/(2*5.)
 
     # number-type generic (Newton on the evaporator unknowns), inferred
     @test isfinite(dderivative(q -> twophase_pressure_drop(Amalfi2016(), r, phx, m, q, 0.3, 1.0; L = 0.4).total, p))

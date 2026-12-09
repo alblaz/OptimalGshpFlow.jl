@@ -8,7 +8,8 @@
 `np` number of plates\\
 `ϕ` surface enlargement factor \\
 `b` pressing depth\\
-`β` chevron angle\\
+`β` chevron angle [°], measured from the main flow direction (Martin, Amalfi, Longo, manufacturers):
+large β = "hard" plate (more heat transfer and friction); Wanniarachchi's angle is `90 − β`\\
 """
 struct PlateHeatExchanger{T <: Number}
    A::T
@@ -25,16 +26,19 @@ end
 Constructor 
 ===========
 
-PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 30.)
+PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 60.)
+
+`β` from the flow direction (60°: hard plate; before the convention was fixed, the plates were given
+as `β = 30` in Wanniarachchi's sense, the same plate).
 """
-function PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 30.)
+function PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 60.)
     np =  round(Int, A/(L*W)/ϕ) + 2        # number of total plates, i.e. including the two "blind" plates on the side
     H = (np-1)/2 * b                     # total height of the secondary fluid channels 
     return PlateHeatExchanger(A,L,W,H,np,ϕ,b,β)
 end
 
 """
-`h_platehex_wanniarachchi(V, phx_geometrical_param, properties; β = 30.)`
+`h_platehex_wanniarachchi(V, platehex, properties)`
 
 compute the convective heat transfer coefficient for a liquid flowing in a plate heat exchanger according to the correlation suggested by Wanniarachchi.
 
@@ -42,11 +46,14 @@ compute the convective heat transfer coefficient for a liquid flowing in a plate
 `T`                              temperature, 
 `platehex::PlateHeatExchanger`   plate heat exchanger geometrical parameters, 
 `properties`                     fluid properties, 
-`β`                              angle of the groove in the plate heat exchanger. 
+
+Wanniarachchi et al. (1995) measure the chevron angle from the direction perpendicular to the flow:
+the correlation takes `90 − platehex.β` (`β` from the flow direction, see [`PlateHeatExchanger`](@ref)).
 """
 function h_platehex_wanniarachchi(V, platehex::PlateHeatExchanger, fluidproperties)    
     
-    (; W, H, b, β) = platehex     # not getfield.(Ref(platehex), fieldnames(...)): not inferred on Julia 1.10
+    (; W, H, b) = platehex     # not getfield.(Ref(platehex), fieldnames(...)): not inferred on Julia 1.10
+    β = 90 - platehex.β            # Wanniarachchi's angle: from the perpendicular to the flow
     ρ, μ, λ, cp = fluidproperties
 
     us = V/(H*W)                  # speed of the secondary fluid 

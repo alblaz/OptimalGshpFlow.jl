@@ -19,10 +19,10 @@ secondaryfluid = SecondaryFluid(Trange, secondaryfluid_name)
 refrigerant = Refrigerant(refrigerant_name)
 
 # we have the sizing parameter for a generic evaporator (A,Vs,Vref), and we now need to choose the size L and W of the plate heat exchanger
-# PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 30.)
-# plateheatexchanger = PlateHeatExchanger(evaporator.A, 0.2, 0.06; b=0.002, ϕ=1.189, β = 30.)
-# plateheatexchanger = PlateHeatExchanger(evaporator.A, 0.25, 0.12; b=0.002, ϕ=1.189, β = 30.)
-plateheatexchanger = PlateHeatExchanger(evaporator.A, 0.5, 0.15; b=0.002, ϕ=1.189, β = 30.)  # NB! chevron angle vs. reverse chev. ang. !
+# PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 60.)
+# plateheatexchanger = PlateHeatExchanger(evaporator.A, 0.2, 0.06; b=0.002, ϕ=1.189, β = 60.)
+# plateheatexchanger = PlateHeatExchanger(evaporator.A, 0.25, 0.12; b=0.002, ϕ=1.189, β = 60.)
+plateheatexchanger = PlateHeatExchanger(evaporator.A, 0.5, 0.15; b=0.002, ϕ=1.189, β = 60.)  # β from the flow direction (hard plate)
 
 
 ####################

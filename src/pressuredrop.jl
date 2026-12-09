@@ -49,9 +49,11 @@ function pressure_drop(H,V,D,fluidproperties,T; transition::NusseltTransition = 
 end
 
 """
-    `f_Martin(Re)`
+    f_Martin(Re, β)
 
-compute the Darcy friction factor fD given the Reynolds number and cheveron angle `β` based on Martin (1996)
+Darcy friction factor of a chevron plate channel, Martin (1996) (VDI Heat Atlas):
+`1/√ξ = cos β/√(0.18 tan β + 0.36 sin β + ξ₀/cos β) + (1 − cos β)/√(3.8 ξ₁)`, with `β` [°] from the
+main flow direction (`PlateHeatExchanger.β`): ξ₀ (straight channels) at β = 0, 3.8 ξ₁ at 90°.
 """
 function f_Martin(Re,β)
     β=β*pi/180
@@ -65,7 +67,7 @@ function f_Martin(Re,β)
     # A=1/cos(β)*(0.18*sin(β)*(1+2*cos(β))+f₀)
     # fD = 1/(cos(β)/(√(A))+(1-cos(β))/√(3.8*f₁))^2 # Martin 1996
     # fD = 1/(cos(β)/(√(A))+(1-cos(β))/√(3.8*f₁))^2 # Martin 1996
-    fD= (cos(β)/(0.18*tan(β) + 0.36 *sin(β) + f₀/cos(β))  + (1-cos(β))/√(3.8*f₁))^-2
+    fD= (cos(β)/√(0.18*tan(β) + 0.36 *sin(β) + f₀/cos(β))  + (1-cos(β))/√(3.8*f₁))^-2
     return fD
 end
 
