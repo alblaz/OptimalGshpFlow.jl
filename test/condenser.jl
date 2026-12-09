@@ -38,6 +38,11 @@
     # pure fluid: condensation zone with ε = 1 − e^{−NTU}: Td − Tw_m = (Td − Tw_in) e^{−NTU}
     @test z.Td - x.Tw_m ≈ (z.Td - pv.Tw_in) * exp(-z.condensation.NTU) rtol = 1e-8
     @test isempty(validity_issues(S, u))
+    # water-side pressure drop (Martin, mean water temperature) and pump power at constant efficiency
+    Δpw = pressure_drop(cond, pv)
+    @test Δpw == pressure_drop_evap(d.Vs, phx, water, (pv.Tw_in + pv.Tw_out) / 2)
+    @test 500 < Δpw < 5000
+    @test pumping_power(cond, pv, 0.3) ≈ Δpw * d.Vs / 0.3
     # pinch at the refrigerant outlet when the water comes in at the bubble temperature
     @test any(i -> occursin("refrigerant outlet", i.message), validity(cond, x, merge(pv, (Tw_in = z.Tb,))))
 end
