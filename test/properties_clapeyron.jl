@@ -152,3 +152,14 @@ end
     s744 = PropsSI("S", "P", 9e6, "T", 380., "R744")
     @test T_ps(r744, 9e6, s744; phase = :vapor) ≈ 380. rtol = 1e-6
 end
+
+# B17: CoolProp transport of the vapour at the dew point (desuperheating zone whose discharge reaches
+# the dew temperature during a Newton step): CoolProp's PT update refuses a state on the saturation
+# line unless the phase is imposed; with `phase = :vapor` the gas branch is continuous through it
+@testset "CoolProp transport at the dew point (B17)" begin
+    cla = ClapeyronRefrigerant("R290")
+    T = 303.577
+    p = p_sat(cla, T)
+    @test μ_pT(cla, p, T; phase = :vapor) ≈ μ_dew(cla, p) rtol = 1e-3
+    @test λ_pT(cla, p, T; phase = :vapor) ≈ λ_dew(cla, p) rtol = 1e-3
+end
