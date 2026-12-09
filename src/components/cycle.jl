@@ -104,16 +104,21 @@ end
 ConstantEfficiency(ηis; ξ = 0.07) = ConstantEfficiency(promote(float(ηis), float(ξ))...)
 
 """
-    ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069)
+    ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069,
+                     speed = 1.0, η_drive = 1.0)
 
 Semi-empirical scroll compressor (after Winandy et al. 2002, Lemort et al. 2009), displacement
-`Vs` [m³/s]:
+`Vs` [m³/s] at the nominal speed, relative speed `speed` (variable-speed drive):
 - compression: isentropic from the suction state to the built-in volume `v_su/rv`, then at constant
   volume to the discharge pressure (under- or over-compression): internal work
   `w = (h_int − h_su) + v_int (pc − p_int)`;
-- electric power `W = (1 + α) m w + W0` (electromechanical losses: proportional and constant);
-- discharge enthalpy `h_su + (1 − ξ) W/m` (a fraction `ξ` of the power lost through the shell);
-- mass flow `m = ρ_su Vs η_vol`, `η_vol = 1 − c_leak (pc/p_su − 1)^n_leak` (leakage).
+- electric power `W = ((1 + α) m w + W0 speed)/η_drive` (electromechanical losses: proportional
+  and a torque loss growing with the speed, Dardenne et al. 2015; `η_drive` the efficiency of a
+  frequency converter, 1 for the fixed-speed data of the fit);
+- discharge enthalpy `h_su + (1 − ξ) W η_drive/m` (a fraction `ξ` of the shaft power lost through
+  the shell);
+- mass flow `m = ρ_su Vs speed η_vol`, `η_vol = 1 − c_leak (pc/p_su − 1)^n_leak / speed` (leakage
+  through a fixed area, independent of the speed: a larger share at low speed).
 
 Defaults: fit to the R290 hermetic scroll Copeland ZB12KCU-TFMN (5.8 m³/h; manufacturer data
 tabulated by Byström & Claesson, KTH, condensing 30–60 °C, evaporating −25…10 °C, 10 K superheat):
@@ -130,13 +135,19 @@ struct ScrollCompressor{T <: Real} <: CompressorModel
     c_leak::T
     n_leak::T
     ξ::T
+    speed::T
+    η_drive::T
 end
 const ZB12KCU_VS = 5.8 / 3600
-ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069) =
-    ScrollCompressor(promote(float.((Vs, rv, α, W0, c_leak, n_leak, ξ))...)...)
+ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069,
+                 speed = 1.0, η_drive = 1.0) =
+    ScrollCompressor(promote(float.((Vs, rv, α, W0, c_leak, n_leak, ξ, speed, η_drive))...)...)
 
-"Volumetric efficiency of a [`ScrollCompressor`](@ref) at suction pressure `ps`, discharge `pc`."
-volumetric_efficiency(m::ScrollCompressor, ps, pc) = 1 - m.c_leak * max(pc / ps - 1, zero(pc / ps))^m.n_leak
+"The same [`ScrollCompressor`](@ref) at the relative speed `speed` (same type: nothing recompiled)."
+with_speed(m::ScrollCompressor, speed) = ScrollCompressor(m.Vs, m.rv, m.α, m.W0, m.c_leak, m.n_leak, m.ξ, oftype(m.Vs, speed), m.η_drive)
+
+"Volumetric efficiency of a [`ScrollCompressor`](@ref) at suction pressure `ps`, discharge `pc` (and its speed)."
+volumetric_efficiency(m::ScrollCompressor, ps, pc) = 1 - m.c_leak * max(pc / ps - 1, zero(pc / ps))^m.n_leak / m.speed
 
 # isentropic compression from (ps, Ts) to the built-in molar volume v/rv: Newton in T on
 # s(T, v) = s_su (∂s/∂T at constant v = cv/T); returns (p_int, h_int, v_int specific)
@@ -187,8 +198,8 @@ function compressor_state(model::ScrollCompressor, r::AbstractRefrigerant, pe, T
     su = _suction_state(r, pe, Tsuc, Δp)
     bi = _builtin_state(r, su.p, su.T, model.rv)
     w = (bi.h - su.h) + bi.v * (pc - bi.p)
-    W = (1 + model.α) * m * w + model.W0
-    return (h_in = su.h, h_out = su.h + (1 - model.ξ) * W / m, W = W)
+    Wsh = (1 + model.α) * m * w + model.W0 * model.speed     # shaft (and motor) power
+    return (h_in = su.h, h_out = su.h + (1 - model.ξ) * Wsh / m, W = Wsh / model.η_drive)
 end
 
 """
@@ -198,7 +209,7 @@ Refrigerant mass flow of a compressor with its own displacement: `ρ_su Vs η_vo
 """
 function compressor_mass_flow(model::ScrollCompressor, r::AbstractRefrigerant, pe, Tsuc, Δp, pc)
     su = _suction_state(r, pe, Tsuc, Δp)
-    return ρ_pT(r, su.p, su.T; phase = :vapor) * model.Vs * volumetric_efficiency(model, su.p, pc)
+    return ρ_pT(r, su.p, su.T; phase = :vapor) * model.Vs * model.speed * volumetric_efficiency(model, su.p, pc)
 end
 
 # mass-flow mode of the evaporator in a closed cycle with this compressor model (dispatch, so that
@@ -240,7 +251,7 @@ function Compressor(; refrigerant, ηis = nothing, ξ = 0.07, Δp_suction = 0.0,
     return Compressor(refrigerant, model, T(Δp_suction), T(_mass_scale(model, refrigerant)), cp)
 end
 _mass_scale(::CompressorModel, r) = 1.0
-_mass_scale(m::ScrollCompressor, r) = Float64(ρ_dew(r, _p_dew(r, 273.15)) * m.Vs)
+_mass_scale(m::ScrollCompressor, r) = Float64(ρ_dew(r, _p_dew(r, 273.15)) * m.Vs)   # nominal speed
 
 function ports(c::Compressor)
     cp = c.cycleports
