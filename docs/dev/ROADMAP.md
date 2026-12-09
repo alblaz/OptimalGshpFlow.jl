@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-11-21 (feature/cycle, handoff).
+Last updated: 2026-12-09 (feature/water-pump).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -68,7 +68,8 @@ unconstrained solvers can be used.
 | 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | merged (#84) |
 | 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | merged (#85) |
 | 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | merged (#86; subcooling results corrected in 11c) |
-| 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | PR |
+| 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | merged (#87) |
+| 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -88,6 +89,16 @@ discharge lines); (6) part load and control, done in 11c; (6b) expansion valve m
 (electronic: minimum stable superheat; thermostatic: superheat rising with the load, capacity limit;
 legacy systems), keeping the constant superheat as default (user, 2026-12-09); (7) refrigerant charge estimate (IEC 60335-2-40 limits for R290).
 Longo 2012 (R290 vaporisation in a BPHE) is now in `assets/docs/`: candidate fit for `LONGO_FITS`.
+Update (user, 2026-12-09): marginal effects are not modelled (estimate first). (5) suction line
+dropped: in a packaged unit ≈ 1 K of saturation (R290 ≈ 12 kPa/K at 0 °C), 1–3 % of capacity and
+COP; `Compressor(; Δp_suction)` remains for a sensitivity; the discharge line costs less
+(≈ 40 kPa/K at 40 °C). (4) internal heat exchanger deferred: with the superheat fixed at the
+evaporator outlet, ≈ 1–4 % COP for R290 less its vapour-side Δp; its real benefit (superheat
+controlled after it, evaporator outlet near saturation) belongs with the expansion valve (6b) and
+zone switching. Water pump in COP1 done (11d, constant efficiency; pump and efficiency curves
+later, user). Next: (6b) expansion valve, then (7) charge. To estimate first: the optimal brine
+flow with a pump efficiency falling at low hydraulic power (small circulators ≈ 10–25 %
+wire-to-water at a few W; at the inverter's 0.4 × design flow η = 0.3 is optimistic).
 
 ## Next steps (2026-12-03)
 After 9i (user, 2026-12-03), for future work:
@@ -1645,3 +1656,20 @@ R290, Stockholm season (12 748 kWh of heat):
 - Caveats: steady state; no cycling losses (EN 14825 degradation factor), standby or defrost; the
   speed dependence is the literature form, not fitted to a variable-speed R290 compressor; the flow
   grid's lower end (0.3) is close to the inverter optimum (0.4); R454C not run.
+## `feature/water-pump` (11d, 2026-12-09)
+User decisions: constant pump efficiency (pump and efficiency curves possibly later); same η for
+all pumps (`ηPUMP` = 0.3 in the examples, also EN 14511's conventional value).
+
+Library: `pressure_drop(c::Condenser, p)` (water side, `pressure_drop_evap` (Martin) at `c.Vs` and
+the mean water temperature of the port values) and `pumping_power(c::Condenser, p, η)`. Only the
+condenser: the building circuit is outside the system boundary (EN 14511 likewise counts the pump
+power for the unit's internal resistance). Examples: `cycle_point` returns `Pbrine`, `Pwater` and
+`Ppump` = their sum, used in COP1/COP2 (`cycle_optimal_flow.jl`, `effects.jl`, `part_load.jl`,
+`refrigerant_sizing.jl` through it); `cycle_figures.jl` shows the water pump in the energy bars.
+
+R290 closed cycle (design brine flow, water 30 °C in, 26-plate condenser of 9i): water Δp 190 Pa,
+Pwater 0.24 W against Pbrine 82 / 78 / 105 W at Tb 8 / 0 / −5 °C; COP1 4.753 / 3.923 / 3.527, −0.01…−0.02 %
+against brine pumps only. Negligible as modelled. Caveat: the 9i condenser has many plates (low
+channel velocity) and Martin's correlation here includes no separate port loss;
+a real unit's internal water circuit (ports, piping, valves) is more likely 5–20 kPa, i.e. 6–25 W at
+η = 0.3: COP1 −0.4…−1.5 %. Earlier results (11a–11c) are not changed by this branch beyond that.
