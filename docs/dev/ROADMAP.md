@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-09 (feature/water-pump).
+Last updated: 2026-12-09 (fix/plate-friction-angle).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -69,7 +69,8 @@ unconstrained solvers can be used.
 | 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | merged (#85) |
 | 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | merged (#86; subcooling results corrected in 11c) |
 | 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | merged (#87) |
-| 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | PR |
+| 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | merged (#88) |
+| B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -1673,3 +1674,39 @@ against brine pumps only. Negligible as modelled. Caveat: the 9i condenser has m
 channel velocity) and Martin's correlation here includes no separate port loss;
 a real unit's internal water circuit (ports, piping, valves) is more likely 5–20 kPa, i.e. 6–25 W at
 η = 0.3: COP1 −0.4…−1.5 %. Earlier results (11a–11c) are not changed by this branch beyond that.
+## `fix/plate-friction-angle` (B18, 2026-12-09)
+Found while checking the water pump of 11d (the user noticed a condenser Δp far below commercial
+units). Two bugs in the plate pressure drop:
+- `f_Martin` (Martin 1996, VDI Heat Atlas: `1/√ξ = cos φ/√(0.18 tan φ + 0.36 sin φ + ξ₀/cos φ) +
+  (1 − cos φ)/√(3.8 ξ₁)`) lacked the square root of the first term: ξ₀² instead of ξ₀ for straight
+  channels (φ = 0). Test: the limits ξ₀ (φ = 0) and 3.8 ξ₁ (φ = 90°).
+- Angle convention: Wanniarachchi (heat transfer) measures the chevron angle from the direction
+  perpendicular to the flow (h and f fall with it); Martin and Amalfi from the flow direction (rise
+  with it; the original scripts had a comment "chevron angle vs. reverse chev. ang."). The same
+  `β = 30` was a hard plate for the heat transfer and a soft one for every pressure drop (Martin on
+  brine, water and vapour; Amalfi's `C = 2.125 (β/70)^9.993 + 0.955`: 0.955 instead of 1.41), while
+  the Longo test plate was given as 65 (flow direction). Now one convention: `β` from the flow
+  direction, default 60 (the study plates, `β = 30.` before, are now `β = 60.`: the same plate, heat
+  transfer unchanged), Wanniarachchi takes `90 − β`.
+
+Design flow (study plates): evaporator brine Δp 2.9 → 10.4 kPa (Re ≈ 90, laminar), condenser
+water 0.19 → 1.8 kPa (still low: 26 plates, 0.10 m/s; sizing vs commercial units is the next item).
+For comparison, the 8-plate condenser of `test/condenser.jl` (sized with an assumed U = 2000 W/(m² K),
+0.53 m², same flow) gives 17.5 kPa: plate count, not the correlation, sets the low value of the 9i
+condenser (2.14 m²).
+R290 closed-cycle optimum (constant efficiency, water 30 °C; after: with the 11d water pump,
+≈ 2.2 W):
+| Tb | Vf* before → after | COP1* before → after |
+|---|---|---|
+| 8 | 0.986 → 0.975 | 4.755 → 4.714 (−0.9 %) |
+| 0 | 0.622 → 0.590 | 3.985 → 3.969 (−0.4 %) |
+| −5 | 0.528 → 0.509 | 3.636 → 3.626 (−0.3 %) |
+The optimal flow falls by 0.01–0.03 × design (higher evaporator brine Δp); COP1 falls by the pump
+power and the larger refrigerant Δp in the evaporator (Amalfi C ×1.48). Results recorded before this
+fix (5a–11d) used the inconsistent pressure drops and were not rerun; expect changes of this size
+(the refrigerant Δp effects of 5d scale with Amalfi's C, ≈ ×1.5 on the friction part).
+
+Next (user, 2026-12-09): plate heat exchanger sizing against commercial units (water/brine Δp at
+the nominal flow, plate count and size of a 6–8 kW R290 heat pump), then a Δp or velocity bound in
+the sizing (as G ≥ 5 on the refrigerant side). Still to check: Wanniarachchi as implemented has no
+surface-enlargement factors (φ^0.661 laminar, φ^(1−m) turbulent in the paper).
