@@ -25,7 +25,7 @@ const Clapeyron = OptimalGshpFlow.Clapeyron
 const BRINE = "INCOMP::MEA-28%"
 const SF = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), BRINE)
 const DESIGN = EvaporatorDesign(6000., 273., 273 + 40, "R290", BRINE; U = 2000., ΔTs = 3., ΔT_l = 1.5)
-const PHX = PlateHeatExchanger(DESIGN.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+const PHX = PlateHeatExchanger(DESIGN.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
 const TCOND, TS_IN, ΔTSUP = 273.15 + 40, 273.15 + 5, 3.5
 
 # inlet enthalpy: saturated liquid at the condensing (bubble) pressure

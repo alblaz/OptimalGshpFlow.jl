@@ -14,7 +14,7 @@
     d = condenser_design(Q1, 313.15, 303.15, 308.15, water)
     ΔTlm = 5 / log(10 / 5)
     @test d.A ≈ Q1 / (2000 * ΔTlm) && d.Vs ≈ Q1 / (water.ρ(305.65) * water.cp(305.65) * 5)
-    phx = PlateHeatExchanger(d.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+    phx = PlateHeatExchanger(d.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
     cond = Condenser(; refrigerant = r, secondaryfluid = water, plateheatexchanger = phx, Vs = d.Vs, Qscale = Q1)
     @test keys(unknowns(cond)) == (:Qd, :Qc, :xd, :Tw_m) && keys(ports(cond)) == (:Tw_in, :Tw_out, :m, :h_in, :pc, :h_out)
     S = ComponentSystem((condenser = cond,); nodes = (Tw_in = (:condenser => :Tw_in,), Tw_out = (:condenser => :Tw_out,),
@@ -41,7 +41,7 @@
     # water-side pressure drop (Martin, mean water temperature) and pump power at constant efficiency
     Δpw = pressure_drop(cond, pv)
     @test Δpw == pressure_drop_evap(d.Vs, phx, water, (pv.Tw_in + pv.Tw_out) / 2)
-    @test 500 < Δpw < 5000
+    @test 1e4 < Δpw < 3e4                                            # 8 plates, hard (≈ 17.5 kPa)
     @test pumping_power(cond, pv, 0.3) ≈ Δpw * d.Vs / 0.3
     # pinch at the refrigerant outlet when the water comes in at the bubble temperature
     @test any(i -> occursin("refrigerant outlet", i.message), validity(cond, x, merge(pv, (Tw_in = z.Tb,))))

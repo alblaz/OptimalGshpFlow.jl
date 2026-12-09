@@ -77,3 +77,24 @@ end
     Δp_ref = OptimalGshpFlow.f_Martin(Re, phx.β) * phx.L/dh * v^2 * sf.ρ(T)/2
     @test pressure_drop_evap(V, phx, sf, T) ≈ Δp_ref
 end
+
+# Plate friction (Martin 1996) and the chevron angle. Martin: 1/√ξ = cos φ/√(0.18 tan φ + 0.36 sin φ
+# + ξ₀/cos φ) + (1 − cos φ)/√(3.8 ξ₁), φ from the main flow direction: straight channels (φ = 0) give
+# ξ₀, the square root was missing (ξ₀² instead). One convention for `PlateHeatExchanger.β`: from the
+# flow direction (Martin, Amalfi, Longo); heat transfer and friction both rise with it. Wanniarachchi
+# measures from the perpendicular, and the pressure drop used the same β as the heat transfer read in
+# Wanniarachchi's sense (hard plate), as a soft plate.
+@testset "plate friction: Martin and the chevron angle" begin
+    f_Martin = OptimalGshpFlow.f_Martin
+    for Re in (500.0, 1e4)
+        ξ0, ξ1 = Re < 2000 ? (64/Re, 597/Re + 3.85) : ((1.8log10(Re) - 1.5)^-2, 39/Re^0.289)
+        @test f_Martin(Re, 0.0) ≈ ξ0 rtol = 1e-12                  # straight channels
+        @test f_Martin(Re, 90.0) ≈ 3.8ξ1 rtol = 1e-12              # corrugations across the flow
+    end
+    sf = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), "INCOMP::MEA-28%")
+    props = (sf.ρ(274.), sf.μ(274.), sf.λ(274.), sf.cp(274.))
+    soft, hard = PlateHeatExchanger(1.5, 0.5, 0.15; β = 30.), PlateHeatExchanger(1.5, 0.5, 0.15; β = 60.)
+    @test PlateHeatExchanger(1.5, 0.5, 0.15).β == 60.0                # default: hard plate
+    @test h_platehex_wanniarachchi(4e-4, hard, props) > h_platehex_wanniarachchi(4e-4, soft, props)
+    @test pressure_drop_evap(4e-4, hard, sf, 274.) > pressure_drop_evap(4e-4, soft, sf, 274.)
+end

@@ -14,7 +14,7 @@ const ALGS = (("Newton", NewtonRaphson()), ("TrustRegion", TrustRegion()), ("Lev
 function design(fluid)
     Tcond = fluid == "R744" ? 273.15 + 25 : 273.15 + 40     # R744: subcritical stand-in for the gas cooler
     ev  = EvaporatorDesign(6000., 273., Tcond, fluid, SFN; U = 2000., ΔTs = 3., ΔT_l = 1.5)
-    phx = PlateHeatExchanger(ev.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 30.)
+    phx = PlateHeatExchanger(ev.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
     return ev, phx, ClapeyronRefrigerant(fluid)
 end
 
