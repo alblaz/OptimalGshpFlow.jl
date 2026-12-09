@@ -66,7 +66,8 @@ unconstrained solvers can be used.
 | 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | merged (#82) |
 | 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`, now `refrigerant_sizing.jl`; results below) | merged (#83) |
 | 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | merged (#84) |
-| 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | PR |
+| 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | merged (#85) |
+| 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -80,7 +81,7 @@ B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the r
 ## Next steps (2026-12-09)
 Focus on the heat pump model (user, 2026-12-08; borehole sizing, step 10, postponed). Missing, in the
 order agreed: (1) compressor model, done in 11a; (2) condenser subcooling and (3) the water side
-(heating curve for the inlet temperature, water pump in COP1), together; (4) internal heat exchanger
+(heating curve for the inlet temperature), done in 11b (water pump in COP1 still open); (4) internal heat exchanger
 (suction gas / liquid line); (5) pressure drops outside the evaporator (condenser, suction and
 discharge lines); (6) part load and control (inverter speed vs on/off, SCOP; needs speed in the
 compressor model); (7) refrigerant charge estimate (IEC 60335-2-40 limits for R290).
@@ -1545,3 +1546,56 @@ efficiency 0.676 / 0.658 / 0.638, η_vol 0.965 / 0.945 / 0.931.
 - Caveat: R454C uses the R290 scroll's geometry and losses (rv, α, W0, leakage); a scroll designed for
   R454C would have its own built-in ratio. Only one compressor (ZB12KCU) fitted; ZB37KCU (17.1 m³/h)
   in the same report is ≈ 0.03 more efficient: size dependence not modelled beyond W0 ∝ Vs.
+## `feature/subcooling-heating-curve` (11b, 2026-12-09)
+User decisions (2026-12-09): subcooling as a fixed input; floor-heating curve 35/30 °C at −18 °C;
+a season line linking the borehole wall and the outdoor temperature. Keep the system boundary
+contained (focus: heat pump and borehole); the building enters only through the condenser water
+inlet temperature, so a building model (Modelica Buildings FMU) can replace the heating curve later
+at the same interface (water inlet in; heat output and outlet temperature out). Effects switchable
+one at a time.
+
+Library: `Condenser(…; ΔTsub = 0)`. `ΔTsub > 0` adds a counter-flow subcooling zone at the outlet
+(unknowns `Qs`, `ysub` (share of the area after desuperheating), `Tw_s`; liquid capacity `m cp_l`,
+liquid-side Wanniarachchi), outlet `h_bubble − cp_l ΔTsub`; `ΔTsub = 0` keeps the two-zone condenser
+(type parameter: results and tests unchanged). The number of zones is fixed by the type: no zone
+switching inside a solve. How the subcooling arises in a machine: the expansion valve controls the
+superheat; the subcooling follows from the refrigerant charge (with a liquid receiver ≈ 0–2 K;
+critically charged, no receiver, typical of small R290 units: surplus liquid floods the end of the
+condenser, more at low load). A charge-based subcooling needs the charge (heat pump item 7) and zone
+switching (6b). Limit of a fixed ΔTsub: it needs `T_bubble − ΔTsub > Tw_in`; the condensing pressure
+rises to make room.
+
+Examples (`examples/effects.jl`): `HeatingCurve` (formula of Modelica Buildings'
+`SupplyReturnTemperatureReset`: m = 1, 35/30 °C at −18 °C, room 20 °C, no heating above 17 °C),
+`SeasonHeatingCurve` (outdoor temperature linear in Tb from 8 °C ↔ +10 °C to −5 °C ↔ −18 °C, water
+inlet = return: 22.0 / 26.9 / 30.0 °C at Tb 8 / 0 / −5 °C, load 0.20 / 0.69 / 1.00), `settings`,
+`effect_cases`, `effects_study`, `report_effects`; `study_cycle_tb(…; Tw_in)` takes a number or a
+function of Tb (`water_inlet`), and `ΔTsub`.
+
+R290, closed-cycle optimum (grouted borehole), COP1* (change against the baseline: constant
+efficiency, saturated liquid, water in at 30 °C):
+| case | Tb 8 °C | 0 °C | −5 °C | Vf* (8 / 0 / −5) |
+|---|---|---|---|---|
+| baseline | 4.755 | 3.985 | 3.636 | 0.986 / 0.622 / 0.528 |
+| scroll compressor | +0.4 % | +1.5 % | +0.6 % | 0.970 / 0.624 / 0.546 |
+| subcooling 2 K | −0.8 % | −0.6 % | −0.6 % | 0.989 / 0.623 / 0.529 |
+| subcooling 5 K | −2.3 % | −2.2 % | −2.3 % | 0.995 / 0.630 / 0.542 |
+| heating curve | +24.9 % | +6.9 % | 0.0 % | 1.002 / 0.625 / 0.528 |
+| all (scroll, 2 K, heating curve) | +17.1 % | +7.2 % | +0.0 % | 0.977 / 0.622 / 0.548 |
+- The water inlet temperature (the building side) dominates: −8 K of water inlet at mild weather
+  gives +25 % COP1 (condensing 36.6 → 28.7 °C). At the design day the heating curve meets the 30 °C
+  of the baseline: no effect.
+- Subcooling lowers COP1 here: with a fixed area the flooded zone takes area from condensation and
+  the condensing pressure rises (+0.2 K for 2 K, +0.6–0.9 K for 5 K), more than the gain in specific
+  heat; with a 5 K water rise there is little to gain from subcooling. For this machine the charge
+  should keep subcooling small (a heating application with a large water temperature rise would
+  differ).
+- Interaction: with the heating curve the pressure ratio at mild weather is low (≈ 2), where the
+  scroll over-compresses (built-in ratio ≈ 4): "all" gains +17 % at 8 °C against +25 % for the
+  heating curve alone. Effects do not add; the compressor's built-in ratio matters at low lift.
+- The optimal brine flow hardly moves with any of these condenser-side effects (±0.03 × design): the
+  heat pump–borehole result (optimal flow) is robust to them; they shift the COP level.
+- Caveats: full load at a fixed water flow (at mild weather the heat output exceeds the load: on/off
+  or inverter, item 6); R454C not run yet. Cost: 719 s, almost all compilation: each combination of
+  compressor model and condenser type (ΔTsub 0 or > 0) is a new system type (≈ 3 min each with
+  Clapeyron); run cases in one session and reuse it.

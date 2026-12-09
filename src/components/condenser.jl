@@ -1,17 +1,20 @@
 #=
 Condenser as a component (step 9c): plate condenser, refrigerant against water in counter-flow.
 Two zones along the refrigerant: desuperheating (vapour from the compressor discharge to the dew
-point) and condensation (dew point to saturated liquid at the outlet; no subcooling zone, as the
-current cycle). ε-NTU in each zone, as the evaporator.
+point), condensation (dew point to saturated liquid) and, with `ΔTsub > 0`, subcooling (liquid to
+`T_bubble − ΔTsub`). ε-NTU in each zone, as the evaporator.
 =#
 
 """
     Condenser(; refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale,
-              condensation = LongoJH())
+              condensation = LongoJH(), ΔTsub = 0)
 
-Two-zone (desuperheating + condensation) moving-boundary plate condenser; the water (secondary
-fluid, volume flow `Vs`) flows against the refrigerant. The refrigerant leaves as saturated
-liquid.
+Moving-boundary plate condenser; the water (secondary fluid, volume flow `Vs`) flows against the
+refrigerant. Two zones (desuperheating + condensation), the refrigerant leaving as saturated liquid,
+or with `ΔTsub > 0` three: a subcooling zone at the outlet, the refrigerant leaving at
+`T_bubble − ΔTsub` (enthalpy `h_bubble − cp_l ΔTsub`). The subcooling is an input: in a machine it
+follows from the refrigerant charge (without a liquid receiver the surplus liquid floods the end of
+the condenser), which the model does not track.
 
 - Ports: `Tw_in`, `Tw_out` (water), `m` (refrigerant mass flow [kg/s]), `h_in` (refrigerant
   enthalpy at the inlet, the compressor discharge [J/kg]), `pc` (condensing pressure) and `h_out`
@@ -20,21 +23,24 @@ liquid.
   refrigerant ports from [`CyclePorts`](@ref).
 - Unknowns: `Qd`, `Qc` (duties of the desuperheating and condensation zones,
   `Linear(0, Qscale)`), `xd` (area fraction of the desuperheating zone, `Unit()`), `Tw_m` (water
-  at the zone boundary).
+  at the zone boundary); with subcooling also `Qs` (its duty), `ysub` (its share of the area after
+  the desuperheating zone, `Unit()`: area fraction `(1 − xd) ysub`) and `Tw_s` (water at the
+  boundary between condensation and subcooling).
 - Residuals (W, scaled by `Qscale`): in each zone the refrigerant balance, the water balance and
   the counter-flow ε-NTU relation ([`effectiveness_counterflow`](@ref); desuperheating with the
   capacity ratio of the vapour, condensation with `φ` for the glide of a blend); and
-  `h_out − h_bubble(pc)` (scaled by the latent heat).
+  `h_out − h_bubble(pc)` (scaled by the latent heat; `h_bubble − cp_l ΔTsub` with subcooling, and
+  the three relations of the subcooling zone: liquid capacity `m cp_l`, liquid side Wanniarachchi).
 - U values: condensation [`condensation_htc`](@ref) (`condensation`, default [`LongoJH`](@ref),
   over the zone length) in series with the water (Wanniarachchi); desuperheating: vapour and water
   both with Wanniarachchi. No refrigerant pressure drop.
 
-Guess: `guess(cond; Qd, Qc, Tw_m, xd = 0.2)`; the nodes `pc` (e.g. the dew pressure at the
+Guess: `guess(cond; Qd, Qc, Tw_m, xd = 0.2)` (with subcooling also `Qs`, `Tw_s`, `ysub = 0.1`); the nodes `pc` (e.g. the dew pressure at the
 expected condensing temperature) and `h_out` (`h_bubble(pc)`) are guessed with the other nodes.
 Post-processing: [`condenser_zones`](@ref).
 """
 struct Condenser{R <: AbstractRefrigerant, P <: PlateHeatExchanger, T <: Real, S <: SecondaryFluid,
-                 M <: CondensationModel, X <: CyclePorts} <: AbstractComponent
+                 M <: CondensationModel, X <: CyclePorts, U <: Union{Nothing, T}} <: AbstractComponent
     refrigerant::R
     secondaryfluid::S
     plateheatexchanger::P
@@ -42,24 +48,38 @@ struct Condenser{R <: AbstractRefrigerant, P <: PlateHeatExchanger, T <: Real, S
     Qscale::T
     condensation::M
     cycleports::X
+    ΔTsub::U                # subcooling at the outlet [K]; nothing: saturated liquid (two zones)
 end
 
-function Condenser(; refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation::CondensationModel = LongoJH())
+function Condenser(; refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation::CondensationModel = LongoJH(),
+                   ΔTsub = 0)
     Vs, Qscale = promote(float(Vs), float(Qscale))
-    return Condenser(refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation, CyclePorts(refrigerant))
+    ΔTsub < 0 && throw(ArgumentError("Condenser: ΔTsub must be ≥ 0"))
+    sub = iszero(ΔTsub) ? nothing : convert(typeof(Vs), ΔTsub)
+    return Condenser(refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation, CyclePorts(refrigerant), sub)
 end
 
 function unknowns(c::Condenser)
     Q = Linear(0, c.Qscale)
-    return (Qd = Q, Qc = Q, xd = Unit(), Tw_m = Free())
+    return (Qd = Q, Qc = Q, xd = Unit(), Tw_m = Free(), _subcooling_unknowns(c.ΔTsub, Q)...)
 end
+_subcooling_unknowns(::Nothing, Q) = (;)
+_subcooling_unknowns(::Real, Q) = (Qs = Q, ysub = Unit(), Tw_s = Free())
+
+# outlet enthalpy: saturated liquid, or subcooled by ΔTsub (liquid cp at the bubble point)
+_outlet_enthalpy(::Nothing, r, pc, hb) = hb
+_outlet_enthalpy(ΔTsub::Real, r, pc, hb) = hb - cp_bubble(r, pc) * ΔTsub
 function ports(c::Condenser)
     cp = c.cycleports
     return (Tw_in = Free(), Tw_out = Free(), m = cp.m, h_in = cp.h, pc = cp.p, h_out = cp.h)
 end
-residual_scales(c::Condenser) = (ntuple(_ -> c.Qscale, 6)..., c.cycleports.hscale)
+residual_scales(c::Condenser) = (ntuple(_ -> c.Qscale, 6)..., c.cycleports.hscale, _subcooling_scales(c.ΔTsub, c.Qscale)...)
+_subcooling_scales(::Nothing, Q) = ()
+_subcooling_scales(::Real, Q) = (Q, Q, Q)
 
-guess(c::Condenser; Qd, Qc, Tw_m, xd = 0.2) = (Qd = Qd, Qc = Qc, xd = xd, Tw_m = Tw_m)
+guess(c::Condenser; Qd, Qc, Tw_m, xd = 0.2, kw...) = (Qd = Qd, Qc = Qc, xd = xd, Tw_m = Tw_m, _subcooling_guess(c.ΔTsub; kw...)...)
+_subcooling_guess(::Nothing; kw...) = (;)
+_subcooling_guess(::Real; Qs, Tw_s, ysub = 0.1) = (Qs = Qs, ysub = ysub, Tw_s = Tw_s)
 
 """
     vapour_T_ph(r, p, h) -> T
@@ -85,13 +105,15 @@ function _condenser_zones(c::Condenser, x, p)
     hd, hb = h_dew(r, pc), h_bubble(r, pc)
     Tdis = vapour_T_ph(r, pc, p.h_in)
     wprops(T) = (sf.ρ(T), sf.μ(T), sf.λ(T), sf.cp(T))
-    # condensation zone: water from Tw_in to Tw_m
-    Twc = (p.Tw_in + x.Tw_m) / 2
+    sub = _subcooling_zone(c.ΔTsub, c, x, p, Tb, hb, wprops)
+    # condensation zone: water from Tw_ci (Tw_in, or Tw_s after the subcooling zone) to Tw_m
+    Tw_ci, fc = sub.Tw_ci, sub.fc
+    Twc = (Tw_ci + x.Tw_m) / 2
     Cwc = sf.ρ(Twc) * sf.cp(Twc) * c.Vs
     hwc = h_platehex_wanniarachchi(c.Vs, phx, wprops(Twc))
-    Ac = phx.A * (1 - x.xd)
+    Ac = phx.A * (1 - x.xd) * fc
     q = max(abs(x.Qc), 1e-3 * c.Qscale) / Ac
-    hrc = condensation_htc(c.condensation, r, phx, m, pc, one(q), zero(q), q; L = (1 - x.xd) * phx.L).h
+    hrc = condensation_htc(c.condensation, r, phx, m, pc, one(q), zero(q), q; L = (1 - x.xd) * fc * phx.L).h
     Uc = inv(inv(hwc) + inv(hrc))
     NTUc = Uc * Ac / Cwc
     φc = Cwc * (Td - Tb) / (m * (hd - hb))                  # glide of a blend (0 for a pure fluid)
@@ -108,9 +130,29 @@ function _condenser_zones(c::Condenser, x, p)
     NTUd = Ud * phx.A * x.xd / Cwd
     Crd = m * (p.h_in - hd) / max(Tdis - Td, 1e-6)        # mean vapour capacity
     εd = effectiveness_counterflow(NTUd, zero(NTUd), Cwd / Crd)
-    return (Td = Td, Tb = Tb, hd = hd, hb = hb, Tdis = Tdis,
+    return (Td = Td, Tb = Tb, hd = hd, hb = hb, Tdis = Tdis, h_out = sub.h_out, T_out = sub.T_out, Tw_ci = Tw_ci,
             condensation = (U = Uc, h_ref = hrc, h_water = hwc, Cw = Cwc, NTU = NTUc, φ = φc, ε = εc),
-            desuperheat = (U = Ud, h_ref = hrd, h_water = hwd, Cw = Cwd, Cref = Crd, NTU = NTUd, ε = εd))
+            desuperheat = (U = Ud, h_ref = hrd, h_water = hwd, Cw = Cwd, Cref = Crd, NTU = NTUd, ε = εd),
+            subcooling = sub.zone)
+end
+
+# subcooling zone (counter-flow, liquid against the water entering at Tw_in): none, or its U value,
+# capacities, NTU (water side) and effectiveness; fc is the share of the remaining area left to the
+# condensation zone, Tw_ci the water temperature where it enters the condensation zone
+_subcooling_zone(::Nothing, c, x, p, Tb, hb, wprops) = (Tw_ci = p.Tw_in, fc = one(x.xd), h_out = hb, T_out = Tb, zone = nothing)
+function _subcooling_zone(ΔTsub::Real, c, x, p, Tb, hb, wprops)
+    r, sf, phx, pc, m = c.refrigerant, c.secondaryfluid, c.plateheatexchanger, p.pc, p.m
+    ρl, μl, λl, cpl = ρ_bubble(r, pc), μ_bubble(r, pc), λ_bubble(r, pc), cp_bubble(r, pc)
+    Tws = (p.Tw_in + x.Tw_s) / 2
+    Cw = sf.ρ(Tws) * sf.cp(Tws) * c.Vs
+    hw = h_platehex_wanniarachchi(c.Vs, phx, wprops(Tws))
+    hl = h_platehex_wanniarachchi(m / ρl, phx, (ρl, μl, λl, cpl))
+    U = inv(inv(hw) + inv(hl))
+    Cl = m * cpl
+    NTU = U * phx.A * (1 - x.xd) * x.ysub / Cw
+    ε = effectiveness_counterflow(NTU, zero(NTU), Cw / Cl)
+    return (Tw_ci = x.Tw_s, fc = 1 - x.ysub, h_out = hb - cpl * ΔTsub, T_out = Tb - ΔTsub,
+            zone = (U = U, h_ref = hl, h_water = hw, Cw = Cw, Cref = Cl, NTU = NTU, ε = ε))
 end
 
 function residuals!(r, c::Condenser, x, p)
@@ -119,10 +161,18 @@ function residuals!(r, c::Condenser, x, p)
     r[1] = p.m * (p.h_in - z.hd) - x.Qd                    # refrigerant, desuperheating
     r[2] = p.m * (z.hd - z.hb) - x.Qc                      # refrigerant, condensation
     r[3] = zd.Cw * (p.Tw_out - x.Tw_m) - x.Qd              # water, desuperheating zone
-    r[4] = zc.Cw * (x.Tw_m - p.Tw_in) - x.Qc               # water, condensation zone
-    r[5] = zc.ε * zc.Cw * (z.Td - p.Tw_in) - x.Qc          # ε-NTU, condensation (refrigerant enters at the dew point)
+    r[4] = zc.Cw * (x.Tw_m - z.Tw_ci) - x.Qc               # water, condensation zone
+    r[5] = zc.ε * zc.Cw * (z.Td - z.Tw_ci) - x.Qc          # ε-NTU, condensation (refrigerant enters at the dew point)
     r[6] = zd.ε * zd.Cw * (z.Tdis - x.Tw_m) - x.Qd         # ε-NTU, desuperheating
-    r[7] = p.h_out - z.hb                                   # saturated liquid at the outlet
+    r[7] = p.h_out - z.h_out                                # saturated (or subcooled) liquid at the outlet
+    _subcooling_residuals!(r, z.subcooling, x, p, z)
+    return nothing
+end
+_subcooling_residuals!(r, ::Nothing, x, p, z) = nothing
+function _subcooling_residuals!(r, s, x, p, z)
+    r[8] = p.m * (z.hb - z.h_out) - x.Qs                    # refrigerant, subcooling
+    r[9] = s.Cw * (x.Tw_s - p.Tw_in) - x.Qs                 # water, subcooling zone
+    r[10] = s.ε * s.Cw * (z.Tb - p.Tw_in) - x.Qs            # ε-NTU, subcooling (liquid enters at the bubble point)
     return nothing
 end
 
@@ -169,8 +219,26 @@ function condenser_profiles(c::Condenser, x, p; n::Integer = 100)
     Z = [abs(b) < 1e-12 ? a0 * t : a0 * expm1(b * t) / b for t in s]
     Tr2 = z.Td .- ΔTg .* Z
     Tw2 = x.Tw_m .- (x.Qc / cz.Cw) .* Z
-    end_error = maximum(abs, (Tr1[end] - z.Td, Tw1[end] - x.Tw_m, Tw2[end] - p.Tw_in, (Z[end] - 1) * (z.Td - x.Tw_m)))
-    return (a = [x.xd .* s; x.xd .+ (1 - x.xd) .* s], Tr = [Tr1; Tr2], Tw = [Tw1; Tw2], xd = x.xd, end_error = end_error)
+    err = (Tr1[end] - z.Td, Tw1[end] - x.Tw_m, Tw2[end] - z.Tw_ci, (Z[end] - 1) * (z.Td - x.Tw_m))
+    return _with_subcooling_profile(z.subcooling, z, x, p, s, Tr1, Tw1, Tr2, Tw2, err)
+end
+function _with_subcooling_profile(::Nothing, z, x, p, s, Tr1, Tw1, Tr2, Tw2, err)
+    return (a = [x.xd .* s; x.xd .+ (1 - x.xd) .* s], Tr = [Tr1; Tr2], Tw = [Tw1; Tw2], xd = x.xd, xsub = one(x.xd),
+            end_error = maximum(abs, err))
+end
+# subcooling zone: counter-flow single-phase streams from Tb (liquid) and Tw_s (water), as desuperheating
+function _with_subcooling_profile(sz, z, x, p, s, Tr1, Tw1, Tr2, Tw2, err)
+    NTUw, NTUr = sz.NTU, sz.NTU * sz.Cw / sz.Cref
+    k = NTUw - NTUr
+    D0 = z.Tb - x.Tw_s
+    I(t) = abs(k) < 1e-12 ? D0 * t : D0 * expm1(k * t) / k
+    Tr3 = z.Tb .- NTUr .* I.(s)
+    Tw3 = x.Tw_s .- NTUw .* I.(s)
+    ac = (1 - x.xd) * (1 - x.ysub)                       # area fraction of the condensation zone
+    xsub = x.xd + ac                                       # start of the subcooling zone
+    err = (err..., Tr3[end] - z.T_out, Tw3[end] - p.Tw_in)
+    return (a = [x.xd .* s; x.xd .+ ac .* s; xsub .+ (1 - xsub) .* s], Tr = [Tr1; Tr2; Tr3], Tw = [Tw1; Tw2; Tw3],
+            xd = x.xd, xsub = xsub, end_error = maximum(abs, err))
 end
 
 """
@@ -186,7 +254,9 @@ function validity(c::Condenser, x, p; ΔTpinch = 0.1, xd_tol = 1e-3)
     z = _condenser_zones(c, x, p)
     z.Tdis - p.Tw_out < ΔTpinch && push!(issues, _issue(:Tdis, z.Tdis, p.Tw_out + ΔTpinch, "condenser pinch at the refrigerant inlet: Tdis - Tw_out below ΔTpinch"))
     z.Td - x.Tw_m < ΔTpinch && push!(issues, _issue(:Td, z.Td, x.Tw_m + ΔTpinch, "condenser pinch at the zone boundary: Td - Tw_m below ΔTpinch"))
-    z.Tb - p.Tw_in < ΔTpinch && push!(issues, _issue(:Tb, z.Tb, p.Tw_in + ΔTpinch, "condenser pinch at the refrigerant outlet: Tb - Tw_in below ΔTpinch"))
+    z.T_out - p.Tw_in < ΔTpinch && push!(issues, _issue(:T_out, z.T_out, p.Tw_in + ΔTpinch, "condenser pinch at the refrigerant outlet: T_out - Tw_in below ΔTpinch"))
+    z.subcooling === nothing || z.Tb - z.Tw_ci < ΔTpinch &&
+        push!(issues, _issue(:Tb, z.Tb, z.Tw_ci + ΔTpinch, "condenser pinch at the bubble point: Tb - Tw_s below ΔTpinch"))
     x.xd < xd_tol && push!(issues, _issue(:xd, x.xd, xd_tol, "desuperheating zone almost vanished"))
     x.xd > 1 - xd_tol && push!(issues, _issue(:xd, x.xd, 1 - xd_tol, "condensation zone almost vanished"))
     return issues

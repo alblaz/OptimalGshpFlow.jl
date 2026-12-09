@@ -85,7 +85,8 @@ end
     @test b2.p ≈ b1.p rtol = 1e-6
     @test b2.h ≈ b1.h rtol = 1e-6
 
-    # closed cycle, spline R290: the compressor sets the mass flow, the evaporator takes it from its port
+    # closed cycle, spline R290: the compressor sets the mass flow, the evaporator takes it from its port;
+    # the condenser subcools by 3 K (third zone)
     brine = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), "INCOMP::MEA-28%")
     water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
     ev = EvaporatorDesign(6000., 273., 273 + 40, "R290", "INCOMP::MEA-28%"; U = 2000., ΔTs = 3., ΔT_l = 1.5)
@@ -94,12 +95,12 @@ end
                       hei = nothing, hei_nominal = ev.hei, Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
     comp = Compressor(refrigerant = r, model = ScrollCompressor(Vs = ev.Vref / 0.96))
     cond = Condenser(refrigerant = r, secondaryfluid = water, plateheatexchanger = PlateHeatExchanger(cd.A, 0.5, 0.15),
-                     Vs = cd.Vs, Qscale = 7641.0)
+                     Vs = cd.Vs, Qscale = 7641.0, ΔTsub = 3.0)
     bhx = BoreholeHX(borehole = SingleUPipeBorehole(H = 200., D = 4., λg = 3., pipe_position = ((0.04, 0.), (-0.04, 0.))),
                      secondaryfluid = brine, Vs = ev.Vs, λground = 3.)
     S = @inferred heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = 281.15, Tw_in = 303.15)
     @test S.components.evaporator.mass_flow isa PortMassFlow
-    @test length(S) == 19
+    @test length(S) == 22                                   # + Qs, ysub, Tw_s of the subcooling zone
     u0 = heatpump_guess(S; Te = 273.15, Tc = 313.15, T_cold = 275., T_warm = 278., Tw_out = 308.15)
     u, its = newton_solve((du, u) -> OptimalGshpFlow.residual!(du, u, S), u0; tol = 1e-11)
     @test its > 0
@@ -108,7 +109,16 @@ end
     @test n.m ≈ compressor_mass_flow(comp.model, r, n.p_suc, n.T_suc, 0.0, n.pc) rtol = 1e-10
     # energy balance: the refrigerant takes (1 − ξ) of the electric power
     W = compressor_power(comp, pv)
-    @test x.evaporator.Qe + x.evaporator.Qsup + (1 - comp.model.ξ) * W ≈ x.condenser.Qd + x.condenser.Qc rtol = 1e-10
+    @test x.evaporator.Qe + x.evaporator.Qsup + (1 - comp.model.ξ) * W ≈ x.condenser.Qd + x.condenser.Qc + x.condenser.Qs rtol = 1e-10
     @test 0.55 < n.m * (vapour_h_ps(r, n.pc, s_pT(r, n.p_suc, n.T_suc)) - h_pT(r, n.p_suc, n.T_suc)) / W < 0.72
     @test isempty(validity_issues(S, u))
+    # subcooling: outlet 3 K below the bubble point, zone balance, profiles through three zones
+    xc = x.condenser
+    @test n.h_liq ≈ h_bubble(r, n.pc) - cp_bubble(r, n.pc) * 3.0 rtol = 1e-12
+    @test xc.Qs ≈ n.m * (h_bubble(r, n.pc) - n.h_liq) rtol = 1e-10
+    @test 0 < xc.ysub < 1 && n.Tw_in < xc.Tw_s < xc.Tw_m < n.Tw_out
+    cp = condenser_profiles(cond, xc, port_values(S, u, :condenser); n = 20)
+    @test cp.end_error < 1e-8 && length(cp.a) == 60 && issorted(cp.a) && cp.xd < cp.xsub < 1
+    @test cp.Tr[end] ≈ T_bubble(r, n.pc) - 3.0 atol = 1e-8
+    @test all(cp.Tr .> cp.Tw) && all(diff(cp.Tw) .< 1e-9)
 end
