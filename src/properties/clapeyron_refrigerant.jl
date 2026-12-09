@@ -355,9 +355,12 @@ function _transport(r::ClapeyronRefrigerant{<:Any, EntropyScalingTransport}, pro
     end
 end
 
+# the phase is imposed when known (B17: a vapour at its dew point, e.g. a vanishing desuperheating
+# zone, made the unimposed PT update throw)
 function _transport(r::ClapeyronRefrigerant{<:Any, CoolPropTransport}, prop, p, T, phase)
-    return _coolprop(r.transport_model, COOLPROP_PT, _coolprop_key(prop), p, T, 1e-6, 1e-4)
+    return _coolprop(r.transport_model, COOLPROP_PT, _coolprop_key(prop), p, T, 1e-6, 1e-4, _coolprop_phase(phase))
 end
+_coolprop_phase(phase::Symbol) = phase === :vapor ? "phase_gas" : phase === :liquid ? "phase_liquid" : ""
 
 _transport_dew(r::ClapeyronRefrigerant{<:Any, EntropyScalingTransport}, prop, p) =
     _transport(r, prop, p, T_dew(r, p), :vapor)

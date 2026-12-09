@@ -61,6 +61,20 @@ function _coolprop_value(cs::CoolPropState, pair, key, x1, x2)
         CoolProp.AbstractState_keyed_output(cs.handle, key[])
     end
 end
+# with an imposed phase ("phase_gas", "phase_liquid"): CoolProp evaluates that branch, also on and
+# across the saturation line (where an unimposed PT update fails), then the phase is released (B17)
+function _coolprop_value(cs::CoolPropState, pair, key, x1, x2, phase::String)
+    isempty(phase) && return _coolprop_value(cs, pair, key, x1, x2)
+    lock(cs.lock) do
+        CoolProp.AbstractState_specify_phase(cs.handle, phase)
+        try
+            CoolProp.AbstractState_update(cs.handle, pair[], x1, x2)
+            CoolProp.AbstractState_keyed_output(cs.handle, key[])
+        finally
+            CoolProp.AbstractState_specify_phase(cs.handle, "phase_not_imposed")
+        end
+    end
+end
 
 # several outputs of one state update (one flash)
 function _coolprop_values(cs::CoolPropState, pair, x1, x2, keys::Tuple)
@@ -72,19 +86,19 @@ end
 
 # CoolProp output for the input pair (x1, x2); for ForwardDiff.Dual inputs the derivatives are
 # central differences with relative steps rel1, rel2
-function _coolprop(cs::CoolPropState, pair, key, x1, x2, rel1, rel2)
-    (x1 isa ForwardDiff.Dual || x2 isa ForwardDiff.Dual) || return _coolprop_value(cs, pair, key, x1, x2)
+function _coolprop(cs::CoolPropState, pair, key, x1, x2, rel1, rel2, phase::String = "")
+    (x1 isa ForwardDiff.Dual || x2 isa ForwardDiff.Dual) || return _coolprop_value(cs, pair, key, x1, x2, phase)
     a, b = ForwardDiff.value(x1), ForwardDiff.value(x2)
-    f = _coolprop_value(cs, pair, key, a, b)
+    f = _coolprop_value(cs, pair, key, a, b, phase)
     D = x1 isa ForwardDiff.Dual ? typeof(x1) : typeof(x2)
     ∂ = zero(ForwardDiff.partials(one(D)))
     if x1 isa ForwardDiff.Dual
         h = rel1 * a
-        ∂ += (_coolprop_value(cs, pair, key, a + h, b) - _coolprop_value(cs, pair, key, a - h, b)) / (2h) * ForwardDiff.partials(x1)
+        ∂ += (_coolprop_value(cs, pair, key, a + h, b, phase) - _coolprop_value(cs, pair, key, a - h, b, phase)) / (2h) * ForwardDiff.partials(x1)
     end
     if x2 isa ForwardDiff.Dual
         h = rel2 * b
-        ∂ += (_coolprop_value(cs, pair, key, a, b + h) - _coolprop_value(cs, pair, key, a, b - h)) / (2h) * ForwardDiff.partials(x2)
+        ∂ += (_coolprop_value(cs, pair, key, a, b + h, phase) - _coolprop_value(cs, pair, key, a, b - h, phase)) / (2h) * ForwardDiff.partials(x2)
     end
     return D(f, ∂)
 end
