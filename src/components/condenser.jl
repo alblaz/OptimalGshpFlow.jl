@@ -274,3 +274,22 @@ function condenser_design(Q, Tc, Tw_in, Tw_out, water::SecondaryFluid; U = 2000.
     Tm = (Tw_in + Tw_out) / 2
     return (A = Q / (U * ΔTlm), Vs = Q / (water.ρ(Tm) * water.cp(Tm) * (Tw_out - Tw_in)))
 end
+
+"""
+    pressure_drop(c::Condenser, p) -> Δp
+
+Water-side pressure drop [Pa] of the condenser at the port values `p` (e.g. from
+[`port_values`](@ref)): plate heat exchanger ([`pressure_drop_evap`](@ref), Martin) at the water flow
+`c.Vs` and the mean water temperature `(Tw_in + Tw_out)/2`. Only the condenser: the building
+circuit is outside the system (as EN 14511, which counts the pump power for the unit's internal
+resistance).
+"""
+pressure_drop(c::Condenser, p) = pressure_drop_evap(c.Vs, c.plateheatexchanger, c.secondaryfluid, (p.Tw_in + p.Tw_out) / 2)
+
+"""
+    pumping_power(c::Condenser, p, η)
+
+Water pump power [W] for the condenser's water-side pressure drop ([`pressure_drop`](@ref)`(c, p)`)
+at its water flow, with a constant pump (wire-to-water) efficiency `η`.
+"""
+pumping_power(c::Condenser, p, η) = pumping_power(pressure_drop(c, p), c.Vs, η)

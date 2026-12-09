@@ -67,9 +67,14 @@ function cycle_point(S, u)
     bs = borehole_solution(borehole, port_values(S, u, :borehole))
     W = compressor_power(compressor, port_values(S, u, :compressor))
     Q1, Q2 = condenser_duty(ph.condenser), ph.evaporator.Qe + ph.evaporator.Qsup
-    P = pump_power(es, bs, BRINE_PROPS)
+    # pumps: brine (borehole + evaporator) and water (condenser side only: the building circuit is
+    # outside the system, as EN 14511), constant efficiency ηPUMP
+    Pb = pump_power(es, bs, BRINE_PROPS)
+    Pw = pumping_power(condenser, port_values(S, u, :condenser), ηPUMP)
+    P = Pb + Pw
     return (Te = T_dew(r, n.p_suc), T_bubble = T_bubble(r, n.pc), T_dew = T_dew(r, n.pc), Tdis = vapour_T_ph(r, n.pc, n.h_dis),
-            Tw_out = n.Tw_out, Ts_out = n.T_cold, m = n.m, Q1 = Q1, Q2 = Q2, W = W, Ppump = P, COP1 = Q1 / (W + P),
+            Tw_out = n.Tw_out, Ts_out = n.T_cold, m = n.m, Q1 = Q1, Q2 = Q2, W = W, Pbrine = Pb, Pwater = Pw, Ppump = P,
+            COP1 = Q1 / (W + P),
             issues = String[i.message for i in validity_issues(S, u)])
 end
 

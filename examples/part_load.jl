@@ -14,7 +14,8 @@ Stockholm heating season, with the optimal brine flow at each operating point.
 - On/off: nominal speed, run fraction = demand / Q1; backup heater above full capacity.
 - Brine flow: the best of `PART_FLOWS` for each bin and mode (energy per delivered heat). Pumps run
   with the compressor. No cycling losses, no standby or crankcase heater (steady state).
-SCOP = heat demand / (compressor + brine pumps + backup) over the season.
+SCOP = heat demand / (compressor + pumps + backup) over the season; pumps: brine (borehole and
+evaporator) and the condenser water side (`cycle_point`).
 
 Usage:
     include("examples/part_load.jl")
@@ -149,7 +150,7 @@ function report_part_load(pl)
     for (mode, ops) in pl.modes
         Q = sum(o.Q * o.hours for o in ops); E = sum(o.E * o.hours for o in ops)
         Ep = sum(o.Ep * o.hours for o in ops); Eb = sum(o.Eb * o.hours for o in ops)
-        @printf("%-9s SCOP %.3f | heat %6.0f kWh, electricity %5.0f kWh (brine pumps %4.0f, backup %4.0f)\n", mode, Q / E,
+        @printf("%-9s SCOP %.3f | heat %6.0f kWh, electricity %5.0f kWh (pumps %4.0f, backup %4.0f)\n", mode, Q / E,
                 Q / 1e3, E / 1e3, Ep / 1e3, Eb / 1e3)
         @printf("  %6s %6s %6s %7s %6s %5s %5s %6s\n", "TOut", "Tb", "Tw_in", "demand", "speed", "run", "Vf*", "COP")
         for o in ops
