@@ -25,13 +25,13 @@ const TBS_CYCLE = 273.15 .+ (8.0, 0.0, -5.0)
 # closed cycle of the refrigerant `r` (same machine as the open study: `refrigerant_design(r)`)
 function cycle_system(r; Vf = 1.0, Tb = TB, Tw_in = TW_IN, design = refrigerant_design(r), sf = BRINE_PROPS,
                       condensation = LongoJH(), evaporator_phx = PHX, condenser_phx = CPHX, ΔTsup = ΔTSUP,
-                      bh = BOREHOLE, compressor_model = ConstantEfficiency(ηIS))
+                      bh = BOREHOLE, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0)
     Vs = Vf * DESIGN.Vs
     evap = Evaporator(refrigerant = r, secondaryfluid = sf, plateheatexchanger = evaporator_phx, hei = nothing,
                       hei_nominal = design.hei, Vs = Vs, Vref = design.Vref, ΔTsup = ΔTsup)
     comp = Compressor(refrigerant = r, model = compressor_model)
     cond = Condenser(refrigerant = r, secondaryfluid = WATER, plateheatexchanger = condenser_phx, Vs = CONDENSER_DESIGN.Vs,
-                     Qscale = CONDENSER_DESIGN.Q1, condensation = condensation)
+                     Qscale = CONDENSER_DESIGN.Q1, condensation = condensation, ΔTsub = ΔTsub)
     bhx = BoreholeHX(borehole = bh, secondaryfluid = sf, Vs = Vs, λground = λGROUND)
     return heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = Tw_in)
 end
