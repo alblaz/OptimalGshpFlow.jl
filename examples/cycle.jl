@@ -25,15 +25,24 @@ const TBS_CYCLE = 273.15 .+ (8.0, 0.0, -5.0)
 # closed cycle of the refrigerant `r` (same machine as the open study: `refrigerant_design(r)`)
 function cycle_system(r; Vf = 1.0, Tb = TB, Tw_in = TW_IN, design = refrigerant_design(r), sf = BRINE_PROPS,
                       condensation = LongoJH(), evaporator_phx = PHX, condenser_phx = CPHX, ΔTsup = ΔTSUP,
-                      bh = BOREHOLE)
+                      bh = BOREHOLE, compressor_model = ConstantEfficiency(ηIS))
     Vs = Vf * DESIGN.Vs
     evap = Evaporator(refrigerant = r, secondaryfluid = sf, plateheatexchanger = evaporator_phx, hei = nothing,
                       hei_nominal = design.hei, Vs = Vs, Vref = design.Vref, ΔTsup = ΔTsup)
-    comp = Compressor(refrigerant = r, ηis = ηIS)
+    comp = Compressor(refrigerant = r, model = compressor_model)
     cond = Condenser(refrigerant = r, secondaryfluid = WATER, plateheatexchanger = condenser_phx, Vs = CONDENSER_DESIGN.Vs,
                      Qscale = CONDENSER_DESIGN.Q1, condensation = condensation)
     bhx = BoreholeHX(borehole = bh, secondaryfluid = sf, Vs = Vs, λground = λGROUND)
     return heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = Tw_in)
+end
+
+# scroll compressor of the machine (semi-empirical, `ScrollCompressor`, fitted to the R290 scroll
+# ZB12KCU): displacement such that its volume flow at the design point (dew 0 °C, 3.5 K superheat,
+# condensing at TCOND) is the machine's `Vref`, so that it delivers the design mass flow there
+function scroll_model(r; design = refrigerant_design(r))
+    pe, pc = OptimalGshpFlow._p_dew(r, DESIGN.Te), OptimalGshpFlow._p_dew(r, TCOND)
+    ηv = volumetric_efficiency(ScrollCompressor(Vs = 1.0), pe, pc)
+    return ScrollCompressor(Vs = design.Vref / ηv)
 end
 
 cycle_guess(S, Tb) = heatpump_guess(S; Te = Tb - 8, Tc = TCOND, T_cold = Tb - 6, T_warm = Tb - 2, Tw_out = TW_OUT)

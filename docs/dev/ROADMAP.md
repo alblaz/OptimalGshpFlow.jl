@@ -65,7 +65,8 @@ unconstrained solvers can be used.
 | 9i | `feature/model-sizing` | model-based sizing of the evaporator and condenser by pinch (1.5 K / 2 K at the design point, integer plate counts, `examples/sizing.jl`): 21 and 26 plates instead of 14 and 8 from an assumed U; studies redone (results below) | merged (#81) |
 | 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | merged (#82) |
 | 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`, now `refrigerant_sizing.jl`; results below) | merged (#83) |
-| 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | PR |
+| 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | merged (#84) |
+| 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -75,6 +76,15 @@ unconstrained solvers can be used.
 
 B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the reduced pressure
 `pr_min` read as Pa (1e-2 Pa) instead of a pressure.
+
+## Next steps (2026-12-09)
+Focus on the heat pump model (user, 2026-12-08; borehole sizing, step 10, postponed). Missing, in the
+order agreed: (1) compressor model, done in 11a; (2) condenser subcooling and (3) the water side
+(heating curve for the inlet temperature, water pump in COP1), together; (4) internal heat exchanger
+(suction gas / liquid line); (5) pressure drops outside the evaporator (condenser, suction and
+discharge lines); (6) part load and control (inverter speed vs on/off, SCOP; needs speed in the
+compressor model); (7) refrigerant charge estimate (IEC 60335-2-40 limits for R290).
+Longo 2012 (R290 vaporisation in a BPHE) is now in `assets/docs/`: candidate fit for `LONGO_FITS`.
 
 ## Next steps (2026-12-03)
 After 9i (user, 2026-12-03), for future work:
@@ -1485,3 +1495,53 @@ R454C, COP1* (change against its study machine, 21 / 26 plates × 0.5 m, 3.5 K: 
   | each at its own bound (R454C 59 × 0.675 m, 13.72 m², 2 K; R290 29 × 0.675 m, 6.50 m²) | 4.802 / 4.048 / 3.660 | 4.970 / 4.119 / 3.741 | −3.4 / −1.7 / −2.2 % |
   R290 stays ahead on every basis; the gap narrows from 7–9 % to 5–7 % at equal area, and to 2–3 %
   only with twice R290's area (and below the data range at cold ground).
+
+## `feature/scroll-compressor` (11a, 2026-12-09)
+Source: Byström & Claesson, *Kartläggning av kylkompressorer* (KTH, `assets/docs/`), tabulated
+manufacturer data (Danfoss Coolselector, Emerson Select) for R744, R290 and R134a scroll and piston
+compressors: overall (electric) isentropic efficiency, volumetric efficiency, discharge temperature
+and specific work on a grid of condensing (30–60 °C) × evaporating (−25…10 °C) temperatures, 5 and
+10 K superheat. Note: the "isentropic" efficiency of Select 8 for hermetic compressors is the overall
+one (electric power), the same quantity as `ηis (1 − ξ)` of the constant model (0.70 × 0.93 = 0.651).
+
+Model (`src/components/cycle.jl`): `CompressorModel` with
+- `ConstantEfficiency(ηis; ξ)`: the previous model, no displacement; the evaporator imposes
+  `m = ρ_sup Vref` (`ImposedMassFlow`). Results unchanged (closed-cycle test identical).
+- `ScrollCompressor(; Vs, rv, α, W0, c_leak, n_leak, ξ)` (Winandy 2002 / Lemort 2009 type):
+  isentropic compression to the built-in volume `v_su/rv`, then at constant volume to `pc`
+  (under/over-compression), `W = (1 + α) m w + W0`, discharge `h_su + (1 − ξ) W/m`,
+  `m = ρ_su Vs η_vol`, `η_vol = 1 − c_leak (pc/p_su − 1)^n_leak`. Built-in state: `(T, v)` Newton for
+  `ClapeyronRefrigerant` (`cv_Tv`, new), `(p, T)` Newton on the property interface otherwise.
+  The compressor sets the mass flow: `heatpump_cycle` switches the evaporator to `PortMassFlow`
+  (`with_mass_flow`, `cycle_mass_flow_mode`: dispatch on the model), the evaporator's mass-flow
+  residual moves to the compressor (residual count unchanged).
+Fit to ZB12KCU-TFMN (Copeland, R290, 5.8 m³/h; 29 points at 10 K superheat; least squares on the
+overall efficiency, η_vol and the discharge temperature): rv 3.08 (internal pressure ratio ≈ 4),
+α 0.343, W0 118 W (scaled with Vs), c_leak 0.0144, n_leak 1.22, ξ 0.069; rms 0.005 in the overall
+efficiency, 0.011 in η_vol (≤ 0.014 for evaporation ≥ −15 °C; at the same pressure ratio η_vol is
+lower at low suction pressure, which neither a ratio, an orifice nor a suction-heating form captures
+fully), 0.34 K in the discharge temperature. Tests: data points (spline R290), the two built-in
+routes agree, a closed cycle with the scroll setting the mass flow (+33 s of test time locally,
+mostly compiling the new cycle type).
+
+Example: `scroll_model(r)` (`examples/cycle.jl`): displacement such that the volume flow at the design
+point (dew 0 °C, 3.5 K superheat, condensing 40 °C) is the machine's `Vref`; `cycle_system` and
+`study_cycle_tb` take `compressor_model`. Closed-cycle optimum (grouted borehole), COP1*:
+| Tb | R290 constant | R290 scroll | R454C constant | R454C scroll | R454C / R290 constant | scroll |
+|---|---|---|---|---|---|---|
+| 9 | 4.877 | 4.881 (+0.1 %) | 4.414 | 4.541 (+2.9 %) | −9.5 % | −7.0 % |
+| 8 | 4.755 | 4.775 (+0.4 %) | 4.311 | 4.435 (+2.9 %) | −9.3 % | −7.1 % |
+| 5 | 4.399 | 4.451 (+1.2 %) | 4.032 | 4.129 (+2.4 %) | −8.3 % | −7.2 % |
+| 0 | 3.985 | 4.044 (+1.5 %) | 3.696 | 3.736 (+1.1 %) | −7.3 % | −7.6 % |
+| −5 | 3.636 | 3.658 (+0.6 %) | 3.395 | 3.362 (−1.0 %) | −6.6 % | −8.1 % |
+At the design flow (Tb 8 / 0 / −5 °C): R290 pressure ratio 2.60 / 3.28 / 3.72, overall efficiency
+0.655 / 0.662 / 0.655 (constant 0.651), η_vol 0.974 / 0.961 / 0.951; R454C ratio 3.09 / 3.99 / 4.60,
+efficiency 0.676 / 0.658 / 0.638, η_vol 0.965 / 0.945 / 0.931.
+- For R290 the constant model was a good approximation: its pressure ratios sit around the scroll's
+  peak (≈ 3–3.5); COP1* +0.1…+1.6 %, the laminar optimum takes over at 5 °C (constant: 4 °C).
+- R454C runs at higher pressure ratios (glide: the dew pressure at the condenser): better than the
+  constant model on warm ground, worse on cold ground. The R454C / R290 gap now widens towards cold
+  ground (−7.0 → −8.1 %) instead of narrowing (−9.5 → −6.6 %).
+- Caveat: R454C uses the R290 scroll's geometry and losses (rv, α, W0, leakage); a scroll designed for
+  R454C would have its own built-in ratio. Only one compressor (ZB12KCU) fitted; ZB37KCU (17.1 m³/h)
+  in the same report is ≈ 0.03 more efficient: size dependence not modelled beyond W0 ∝ Vs.

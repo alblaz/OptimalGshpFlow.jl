@@ -26,6 +26,8 @@ h_Tv(r::ClapeyronRefrigerant, T, v) = Clapeyron.VT_enthalpy(r.eos, v, T, r.z) / 
 s_Tv(r::ClapeyronRefrigerant, T, v) = Clapeyron.VT_entropy(r.eos, v, T, r.z) / r.M
 "Isobaric specific heat [J/kg/K] at `(T, v)`."
 cp_Tv(r::ClapeyronRefrigerant, T, v) = Clapeyron.VT_isobaric_heat_capacity(r.eos, v, T, r.z) / r.M
+"Isochoric specific heat [J/kg/K] at `(T, v)`."
+cv_Tv(r::ClapeyronRefrigerant, T, v) = Clapeyron.VT_isochoric_heat_capacity(r.eos, v, T, r.z) / r.M
 "Density [kg/m³] at molar volume `v` [m³/mol]."
 ρ_Tv(r::ClapeyronRefrigerant, T, v) = r.M / v
 
