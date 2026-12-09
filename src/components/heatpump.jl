@@ -57,16 +57,21 @@ function heatpump_guess(sys::ComponentSystem; Te, Tc, T_cold, T_warm, Tw_out)
     Tsuc = Te + evaporator.ΔTsup
     m = _guess_mass_flow(compressor.model, r, pe, Tsuc, compressor.Δp_suction, pc, evaporator.Vref)
     h_dis = compressor_state(compressor.model, r, pe, Tsuc, compressor.Δp_suction, pc, m).h_out
-    h_liq, hd = h_bubble(r, pc), h_dew(r, pc)
+    hb, hd = h_bubble(r, pc), h_dew(r, pc)
+    h_liq = _outlet_enthalpy(condenser.ΔTsub, r, pc, hb)
     Qe, Qsup = m * (h_dew(r, pe) - h_liq), m * (h_pT(r, pe, Tsuc; phase = :vapor) - h_dew(r, pe))
-    Qd, Qc = m * (h_dis - hd), m * (hd - h_liq)
+    Qd, Qc, Qs = m * (h_dis - hd), m * (hd - hb), m * (hb - h_liq)
     Tw_in = sys.nodefixed[findfirst(==(:Tw_in), _nodenames(sys))]
+    Q1 = Qd + Qc + Qs
     return initial_guess(sys;
         evaporator = (Te = Te, Qe = Qe, Qsup = Qsup, Ts_m = T_warm - (T_warm - T_cold) * Qsup / (Qe + Qsup)),
-        condenser = (Qd = Qd, Qc = Qc, Tw_m = Tw_out - (Tw_out - Tw_in) * Qd / (Qd + Qc)),
+        condenser = (Qd = Qd, Qc = Qc, Tw_m = Tw_out - (Tw_out - Tw_in) * Qd / Q1,
+                     _subcooling_cycle_guess(condenser.ΔTsub, Qs, Tw_in + (Tw_out - Tw_in) * Qs / Q1)...),
         nodes = (T_cold = T_cold, T_warm = T_warm, p_suc = pe, T_suc = Tsuc, m = m, pc = pc, h_dis = h_dis,
                  h_liq = h_liq, Tw_out = Tw_out))
 end
 
 _guess_mass_flow(::CompressorModel, r, pe, Tsuc, Δp, pc, Vref) = ρ_pT(r, pe, Tsuc; phase = :vapor) * Vref
 _guess_mass_flow(model::ScrollCompressor, r, pe, Tsuc, Δp, pc, Vref) = compressor_mass_flow(model, r, pe, Tsuc, Δp, pc)
+_subcooling_cycle_guess(::Nothing, Qs, Tw_s) = (;)
+_subcooling_cycle_guess(::Real, Qs, Tw_s) = (Qs = Qs, Tw_s = Tw_s)
