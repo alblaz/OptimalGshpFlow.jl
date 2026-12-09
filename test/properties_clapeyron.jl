@@ -162,4 +162,6 @@ end
     p = p_sat(cla, T)
     @test μ_pT(cla, p, T; phase = :vapor) ≈ μ_dew(cla, p) rtol = 1e-3
     @test λ_pT(cla, p, T; phase = :vapor) ≈ λ_dew(cla, p) rtol = 1e-3
+    # a non-finite state (a solver iterate) gives NaN, as Clapeyron, instead of a CoolProp error
+    @test isnan(μ_pT(cla, p, NaN; phase = :vapor))
 end

@@ -56,6 +56,9 @@ function _init_coolprop_indices()
 end
 
 function _coolprop_value(cs::CoolPropState, pair, key, x1, x2)
+    # a non-finite state (e.g. a solver iterate) gives NaN, as Clapeyron, so that the solver can back
+    # off, instead of a CoolProp error that aborts the solve
+    (isfinite(x1) && isfinite(x2)) || return NaN
     lock(cs.lock) do
         CoolProp.AbstractState_update(cs.handle, pair[], x1, x2)
         CoolProp.AbstractState_keyed_output(cs.handle, key[])
@@ -65,6 +68,7 @@ end
 # across the saturation line (where an unimposed PT update fails), then the phase is released (B17)
 function _coolprop_value(cs::CoolPropState, pair, key, x1, x2, phase::String)
     isempty(phase) && return _coolprop_value(cs, pair, key, x1, x2)
+    (isfinite(x1) && isfinite(x2)) || return NaN
     lock(cs.lock) do
         CoolProp.AbstractState_specify_phase(cs.handle, phase)
         try
