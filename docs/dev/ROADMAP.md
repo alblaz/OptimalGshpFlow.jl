@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-09 (fix/plate-friction-angle).
+Last updated: 2026-12-09 (feature/commercial-plate-sizing).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -70,7 +70,8 @@ unconstrained solvers can be used.
 | 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | merged (#86; subcooling results corrected in 11c) |
 | 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | merged (#87) |
 | 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | merged (#88) |
-| B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | PR |
+| B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | PR #89 |
+| 12 | `feature/commercial-plate-sizing` | plate heat transfer: common interface `h_plate(model, V, phx, props)` (`Wanniarachchi` default, `MartinLeveque`, `PowerLawNusselt`/`LongoWater`), `secondary_htc` in `Evaporator`/`Condenser`; `longo_plate`; machines in the examples (`MACHINES`: study plate pinch-only, Longo plate pinch-only, Longo plate compact 3 K / 5 K = default); optimal flow redone | PR (on #89) |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -1710,3 +1711,58 @@ Next (user, 2026-12-09): plate heat exchanger sizing against commercial units (w
 the nominal flow, plate count and size of a 6–8 kW R290 heat pump), then a Δp or velocity bound in
 the sizing (as G ≥ 5 on the refrigerant side). Still to check: Wanniarachchi as implemented has no
 surface-enlargement factors (φ^0.661 laminar, φ^(1−m) turbulent in the paper).
+## `feature/commercial-plate-sizing` (12, 2026-12-09)
+Started from the user's remark that the condenser Δp of 11d (0.2 kPa, 1.8 after B18) is far below
+commercial units: the 9i sizing (pinch only) is not compatible with commercial heat exchangers.
+Published data (user: look for manufacturer data):
+- Alfa Laval CB30 leaflet: ports 250 mm apart, plate 113 mm wide, pitch 2.31 mm per plate,
+  0.054 l per channel (≈ 0.25 × 0.11 m, ≈ 0.03 m² per plate); floor-heating selections in the
+  Alfa Laval shop with "Max. Pressure Drop" 10–20 kPa per side.
+- ORNL propane hydronic heat pump, 11 kW (Shen et al. 2023, IIR ICR 2023-0687): water side 0.83 bar
+  at 0.39 kg/s, 2/3 in the BPHE (≈ 55 kPa); our 9i condenser: 1.8 kPa at 0.37 kg/s.
+- Longo 2010/2012 (`assets/docs`): his plate (L 278 mm, W 72 mm, β 65°, b 2 mm, ϕ 1.24) and water
+  calibration `Nu = 0.277 Re^0.766 Pr^0.333` (d_h = 2b, 200 < Re < 1200, projected area).
+  At the 9i condenser (Re 520) it gives h_w 1.58 × Wanniarachchi; Martin–Lévêque ≈ Wanniarachchi on
+  water (+3 %), +23 % on brine (Re ≈ 110, Pr ≈ 60).
+Not reachable: the UPV thesis on R290 brine-to-water heat pumps (download refused), the Purdue paper
+(403).
+
+Library: `PlateHeatTransfer` with one interface, `h_plate(model, V, phx, (ρ, μ, λ, cp))` (per area
+`phx.A`); parameters of a correlation are fields of its type (user: a common interface although the
+correlations need different parameters): `Wanniarachchi()` (default, results unchanged),
+`MartinLeveque(; c, q)` (Lévêque with `f_Martin`: heat transfer consistent with the pressure drop),
+`PowerLawNusselt(C, m, n; Re_range)` (calibrated fits) and `LongoWater()` (its instance for Longo's
+plate). `Evaporator`, `Condenser`, `EvaporatorParameters` take `secondary_htc`. `longo_plate(np)`,
+`plate_reynolds`. The refrigerant-side single-phase coefficients stay Wanniarachchi.
+
+Sizing (`examples/sizing.jl`, user decisions): criteria `PinchTarget(K)` and `PressureDropLimit(Pa)`;
+plate and correlations as options; `size_machines()` → `MACHINES` (`optimalflow_components.jl`),
+`MACHINE` = the one the studies use (default `longo_compact`; `cycle_system`/`study_cycle_tb` take
+`brine_htc`, `water_htc`, `water_Vs`):
+| machine | evaporator plates / A / pinch / brine Δp | condenser plates / A / pinch / water Δp |
+|---|---|---|
+| `study_pinch` (9i, Wanniarachchi) | 21 / 1.69 m² / 1.48 K / 10.0 kPa | 26 / 2.14 m² / 1.92 K / 1.8 kPa |
+| `longo_pinch` (Martin brine, Longo water) | 65 / 1.56 m² / 1.49 K / 4.8 kPa | 90 / 2.18 m² / 1.99 K / 0.6 kPa |
+| `longo_compact` (3 K / 5 K) | 25 / 0.57 m² / 2.97 K / 17.7 kPa | 44 / 1.04 m² / 4.90 K / 2.0 kPa |
+- The pinch targets need about the same area on either plate: the refrigerant side and the small
+  temperature differences set it. The pinch-only option shows the size the thermal targets ask for:
+  2.7 × (evaporator) and 2.1 × (condenser) the compact machine.
+- A Δp limit alone is not a design criterion with a fixed plate: 20 kPa on Longo's plate gives a
+  13-plate condenser condensing at 49 °C (pinch 15 K; Re 2145, outside Longo's range). Commercial
+  condensers reach 10–55 kPa at a reasonable approach with longer, narrower channels (a geometry
+  outside the plate of the refrigerant correlations). Hence the compact machine on commercial-practice
+  approaches (3 K evaporator, 5 K condenser: user decision, not from a source), Δp as a check: the
+  evaporator brine Δp (17.7 kPa) is in the commercial range, the condenser water Δp stays ≈ 2 kPa
+  (water pump negligible).
+
+R290 closed-cycle optimum (constant efficiency, water 30 °C, grouted borehole; COP1 with all pumps):
+| Tb | study_pinch Vf* / COP1* | longo_pinch | longo_compact | compact vs study |
+|---|---|---|---|---|
+| 8 | 0.975 / 4.714 | 0.975 / 4.730 | 0.936 / 4.226 | −0.04, −10.4 % |
+| 0 | 0.590 / 3.969 | 0.567 / 4.000 | 0.520 / 3.687 | −0.07, −7.1 % |
+| −5 | 0.509 / 3.626 | 0.485 / 3.663 | 0.445 / 3.413 | −0.06, −5.9 % |
+At Tb 0 °C the compact machine evaporates at −9.86 °C (study −8.49) and condenses at 37.15 °C (35.05):
+compressor +3.4 %, heat −4.5 %. Its optimal brine flow is lower (0.04–0.07 × design); the brine pump
+power at the optimum is similar (25–89 W against 30–78 W). Why the optimum moves (larger approach, higher
+evaporator Δp per flow) is not analysed yet. Results up to 11d (study plate) are the `study_pinch` machine; the new default changes the
+level of every study: rerun the ones that matter (part load, effects) with `longo_compact`.
