@@ -20,7 +20,7 @@ include(joinpath(@__DIR__, "cycle.jl"))
 # standalone evaporator at the brine inlet temperature `Ts_in`
 function evaporator_system(r; Vf = 1.0, Ts_in = TB - 3.5, design = refrigerant_design(r), sf = BRINE_PROPS)
     e = Evaporator(refrigerant = r, secondaryfluid = sf, plateheatexchanger = PHX, hei = design.hei,
-                   Vs = Vf * DESIGN.Vs, Vref = design.Vref, ΔTsup = ΔTSUP)
+                   Vs = Vf * DESIGN.Vs, Vref = design.Vref, ΔTsup = ΔTSUP, secondary_htc = BRINE_HTC)
     return ComponentSystem((evaporator = e,); nodes = (T_out = (:evaporator => :Ts_out,), T_in = (:evaporator => :Ts_in,)),
                            fixed = (T_in = Ts_in,))
 end

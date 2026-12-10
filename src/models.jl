@@ -9,8 +9,10 @@ EvaporatorParameters
 `Vref`                                     volume flow rate of the refrigerant (m^3/s), 
 `ΔTsup`                                    refrigerant super heating degree, 
 `Ts_h`                                     secondary fluid temperature (in Kelvin) at the inlet of the evaporator
+`secondary_htc::PlateHeatTransfer`         secondary-side heat-transfer correlation (default `Wanniarachchi()`)
 """
-@with_kw struct EvaporatorParameters{R <: AbstractRefrigerant, S <: SecondaryFluid, P <: PlateHeatExchanger, T <: Real}
+@with_kw struct EvaporatorParameters{R <: AbstractRefrigerant, S <: SecondaryFluid, P <: PlateHeatExchanger, T <: Real,
+                                     W <: PlateHeatTransfer}
     refrigerant::R
     secondaryfluid::S
     plateheatexchanger::P
@@ -19,10 +21,14 @@ EvaporatorParameters
     Vref::T
     ΔTsup::T
     Ts_h::T
+    secondary_htc::W = Wanniarachchi()
 end
 # scalars of mixed types (e.g. Int, Float64, ForwardDiff Duals) are promoted to a common type
 EvaporatorParameters(r::AbstractRefrigerant, sf::SecondaryFluid, phx::PlateHeatExchanger, x::Vararg{Real, 5}) =
-    EvaporatorParameters(r, sf, phx, promote(x...)...)
+    EvaporatorParameters(r, sf, phx, promote(x...)..., Wanniarachchi())
+EvaporatorParameters(r::AbstractRefrigerant, sf::SecondaryFluid, phx::PlateHeatExchanger, hei::Real, Vs::Real, Vref::Real,
+                     ΔTsup::Real, Ts_h::Real, htc::PlateHeatTransfer) =
+    EvaporatorParameters(r, sf, phx, promote(hei, Vs, Vref, ΔTsup, Ts_h)..., htc)
 
 
 """
@@ -107,7 +113,7 @@ variables:
 function evaporator_model!(du, u, p::EvaporatorParameters, formulation::PropertyFormulation = NestedPressure())
     @unpack refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup, Ts_h = p
     rs = evaporator_refrigerant_state!(du, formulation, refrigerant, u, 8, ΔTsup)
-    evaporator_residuals!(du, u, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup)
+    evaporator_residuals!(du, u, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup, p.secondary_htc)
     return nothing
 end
 
@@ -119,11 +125,13 @@ Residuals `du[1:8]` of the two-zone (two-phase + superheat) evaporator for the u
 and the refrigerant state `rs` (see [`evaporator_refrigerant_state!`](@ref), which also handles
 `u[1]`). Shared by [`evaporator_model!`](@ref) and [`evaporatorborehole_model!`](@ref).
 """
-function evaporator_residuals!(du, u, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup)
+function evaporator_residuals!(du, u, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup,
+                               secondary_htc::PlateHeatTransfer = Wanniarachchi())
     # mapped unknowns
     x = (Qe = u[2], Qsup = u[3], ϵe = from_R(Unit(), u[4]), ϵsup = from_R(Unit(), u[5]),
          xs = from_R(Unit(), u[6]), Ts_l = u[7], Ts_m = u[8])
-    return evaporator_balances!(du, x, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup)
+    return evaporator_balances!(du, x, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup,
+                                secondary_htc)
 end
 
 """
@@ -132,7 +140,8 @@ end
 The eight evaporator residuals (`du[1:8]`, unscaled: W for the heat balances, dimensionless for
 the effectiveness equations) on physical values `x = (; Qe, Qsup, ϵe, ϵsup, xs, Ts_l, Ts_m)`.
 """
-function evaporator_balances!(du, x, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup)
+function evaporator_balances!(du, x, Ts_h, rs, refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup,
+                              secondary_htc::PlateHeatTransfer = Wanniarachchi())
     A = plateheatexchanger.A
     (; Qe, Qsup, ϵe, ϵsup, xs, Ts_l, Ts_m) = x
 
@@ -142,12 +151,12 @@ function evaporator_balances!(du, x, Ts_h, rs, refrigerant, secondaryfluid, plat
 
     # two-phase: locally constant capacities and U value
     Tsm_e = (Ts_l + Ts_m)/2
-    Ue, hs_e, href_e = evaporator_uvalue_twophase(Tsm_e, Vs, Qe, pe, xs, secondaryfluid, refrigerant, plateheatexchanger)
+    Ue, hs_e, href_e = evaporator_uvalue_twophase(Tsm_e, Vs, Qe, pe, xs, secondaryfluid, refrigerant, plateheatexchanger, secondary_htc)
     Cs_e = Cmin_e = secondaryfluid.ρ(Tsm_e)* secondaryfluid.cp(Tsm_e) * Vs   # capacity of secondary fluid
 
     # superheat
     Tsm_sup = (Ts_h + Ts_m)/2
-    Usup, hs_sup, href_sup = evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plateheatexchanger)
+    Usup, hs_sup, href_sup = evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plateheatexchanger, secondary_htc)
     Cs_sup = secondaryfluid.ρ(Tsm_sup) * secondaryfluid.cp(Tsm_sup) * Vs
     Cref_sup = ρref_sup*Vref*(hsup - hes)/ΔTsup   # mean capacity of the refrigerant in the superheating region
     Cmin_sup = min(Cref_sup, Cs_sup)
@@ -215,12 +224,13 @@ return values
 
 `Ue`, `hs_e`, `href_e`
 """
-function evaporator_uvalue_twophase(Tsm_e, Vs, Qe, pe, xs, secondaryfluid, refrigerant, plateheatexchanger)
+function evaporator_uvalue_twophase(Tsm_e, Vs, Qe, pe, xs, secondaryfluid, refrigerant, plateheatexchanger,
+                                    secondary_htc::PlateHeatTransfer = Wanniarachchi())
     A = plateheatexchanger.A
 
     # heat_transfer_coefficient secondary fluid side
     secondaryfluid_sm_e =  secondaryfluid.ρ(Tsm_e), secondaryfluid.μ(Tsm_e), secondaryfluid.λ(Tsm_e), secondaryfluid.cp(Tsm_e)
-    hs_e = h_platehex_wanniarachchi(Vs, plateheatexchanger, secondaryfluid_sm_e)    
+    hs_e = h_plate(secondary_htc, Vs, plateheatexchanger, secondaryfluid_sm_e)
 
     # heat_transfer_coefficient refrigerant side
     pr = pe/critical_pressure(refrigerant)
@@ -254,14 +264,16 @@ return values
 `Usup`, `hs_sup`, `href_sup`
 """
 
-function evaporator_uvalue_superheat(Tsm_sup, pe, Vs, Vref, ΔTsup, secondaryfluid, refrigerant, plateheatexchanger)
+function evaporator_uvalue_superheat(Tsm_sup, pe, Vs, Vref, ΔTsup, secondaryfluid, refrigerant, plateheatexchanger,
+                                     secondary_htc::PlateHeatTransfer = Wanniarachchi())
     rs = (ρsup = ρ_superheated(refrigerant, pe, ΔTsup), cpm = cp_superheated(refrigerant, pe, ΔTsup/2),
           μm = μ_superheated(refrigerant, pe, ΔTsup/2), λm = λ_superheated(refrigerant, pe, ΔTsup/2))
-    return evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plateheatexchanger)
+    return evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plateheatexchanger, secondary_htc)
 end
 
 # refrigerant properties from the state `rs`: density at the outlet, cp, μ, λ at mid superheat
-function evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plateheatexchanger)
+function evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plateheatexchanger,
+                                     secondary_htc::PlateHeatTransfer = Wanniarachchi())
 
     # heat_transfer_coefficient secondary fluid side
     ρs_sup = secondaryfluid.ρ(Tsm_sup)
@@ -270,7 +282,7 @@ function evaporator_uvalue_superheat(Tsm_sup, Vs, Vref, rs, secondaryfluid, plat
     λs_sup = secondaryfluid.λ(Tsm_sup)
     properties_s_sup = ρs_sup, μs_sup, λs_sup, cps_sup
 
-    hs_sup = h_platehex_wanniarachchi(Vs , plateheatexchanger, properties_s_sup)
+    hs_sup = h_plate(secondary_htc, Vs, plateheatexchanger, properties_s_sup)
 
     # heat_transfer_coefficient refrigerant side
     propertiesR_sup = rs.ρsup, rs.μm, rs.λm, rs.cpm
@@ -306,7 +318,7 @@ function evaporator_model(u,p::EvaporatorParameters)
     Cs_e = Cmin_e = secondaryfluid.ρ(Tsm_e )* secondaryfluid.cp(Tsm_e) * Vs   #  capacity of secondary fluid 
     Cref_e = Inf
     
-    Ue, hs_e, href_e  =  evaporator_uvalue_twophase(Tsm_e, Vs, Qe, pe, xs, secondaryfluid, refrigerant, plateheatexchanger)
+    Ue, hs_e, href_e  =  evaporator_uvalue_twophase(Tsm_e, Vs, Qe, pe, xs, secondaryfluid, refrigerant, plateheatexchanger, p.secondary_htc)
     NTU_e = Ue*A*xs/Cmin_e
     twophase_heatexchanger = HeatExchangerSolution(Qe, Ts_m, Ts_l, Te, Te, Cs_e, Cref_e, Vs, Vref, hs_e, href_e, Ue*A*xs, ϵe, NTU_e)
 
@@ -314,7 +326,8 @@ function evaporator_model(u,p::EvaporatorParameters)
     
     # superheat
     Tsm_sup = (Ts_h + Ts_m)/2   
-    Usup, hs_sup, href_sup = evaporator_uvalue_superheat(Tsm_sup, pe,  Vs, Vref, ΔTsup, secondaryfluid, refrigerant, plateheatexchanger)
+    Usup, hs_sup, href_sup = evaporator_uvalue_superheat(Tsm_sup, pe,  Vs, Vref, ΔTsup, secondaryfluid, refrigerant, plateheatexchanger,
+                                                         p.secondary_htc)
     ρs_sup = secondaryfluid.ρ(Tsm_sup)      
     cps_sup = secondaryfluid.cp(Tsm_sup) 
     Cs_sup = ρs_sup * cps_sup * Vs

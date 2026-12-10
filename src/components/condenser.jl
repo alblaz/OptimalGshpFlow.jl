@@ -7,7 +7,7 @@ point), condensation (dew point to saturated liquid) and, with `ΔTsub > 0`, sub
 
 """
     Condenser(; refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale,
-              condensation = LongoJH(), ΔTsub = 0)
+              condensation = LongoJH(), ΔTsub = 0, secondary_htc = Wanniarachchi())
 
 Moving-boundary plate condenser; the water (secondary fluid, volume flow `Vs`) flows against the
 refrigerant. Two zones (desuperheating + condensation), the refrigerant leaving as saturated liquid,
@@ -32,15 +32,16 @@ the condenser), which the model does not track.
   `h_out − h_bubble(pc)` (scaled by the latent heat; `h_bubble − cp_l ΔTsub` with subcooling, and
   the three relations of the subcooling zone: liquid capacity `m cp_l`, liquid side Wanniarachchi).
 - U values: condensation [`condensation_htc`](@ref) (`condensation`, default [`LongoJH`](@ref),
-  over the zone length) in series with the water (Wanniarachchi); desuperheating: vapour and water
-  both with Wanniarachchi. No refrigerant pressure drop.
+  over the zone length) in series with the water (`secondary_htc`, a [`PlateHeatTransfer`](@ref):
+  default [`Wanniarachchi`](@ref), [`LongoWater`](@ref) for the plate of [`longo_plate`](@ref));
+  desuperheating: vapour (Wanniarachchi) and water. No refrigerant pressure drop.
 
 Guess: `guess(cond; Qd, Qc, Tw_m, xd = 0.2)` (with subcooling also `Qs`, `Tw_s`, `ysub = 0.1`); the nodes `pc` (e.g. the dew pressure at the
 expected condensing temperature) and `h_out` (`h_bubble(pc)`) are guessed with the other nodes.
 Post-processing: [`condenser_zones`](@ref).
 """
 struct Condenser{R <: AbstractRefrigerant, P <: PlateHeatExchanger, T <: Real, S <: SecondaryFluid,
-                 M <: CondensationModel, X <: CyclePorts, U <: Union{Nothing, T}} <: AbstractComponent
+                 M <: CondensationModel, X <: CyclePorts, U <: Union{Nothing, T}, W <: PlateHeatTransfer} <: AbstractComponent
     refrigerant::R
     secondaryfluid::S
     plateheatexchanger::P
@@ -49,14 +50,16 @@ struct Condenser{R <: AbstractRefrigerant, P <: PlateHeatExchanger, T <: Real, S
     condensation::M
     cycleports::X
     ΔTsub::U                # subcooling at the outlet [K]; nothing: saturated liquid (two zones)
+    secondary_htc::W        # heat-transfer correlation of the water side
 end
 
 function Condenser(; refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation::CondensationModel = LongoJH(),
-                   ΔTsub = 0)
+                   ΔTsub = 0, secondary_htc::PlateHeatTransfer = Wanniarachchi())
     Vs, Qscale = promote(float(Vs), float(Qscale))
     ΔTsub < 0 && throw(ArgumentError("Condenser: ΔTsub must be ≥ 0"))
     sub = iszero(ΔTsub) ? nothing : convert(typeof(Vs), ΔTsub)
-    return Condenser(refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation, CyclePorts(refrigerant), sub)
+    return Condenser(refrigerant, secondaryfluid, plateheatexchanger, Vs, Qscale, condensation, CyclePorts(refrigerant), sub,
+                     secondary_htc)
 end
 
 function unknowns(c::Condenser)
@@ -110,7 +113,7 @@ function _condenser_zones(c::Condenser, x, p)
     Tw_ci, fc = sub.Tw_ci, sub.fc
     Twc = (Tw_ci + x.Tw_m) / 2
     Cwc = sf.ρ(Twc) * sf.cp(Twc) * c.Vs
-    hwc = h_platehex_wanniarachchi(c.Vs, phx, wprops(Twc))
+    hwc = h_plate(c.secondary_htc, c.Vs, phx, wprops(Twc))
     Ac = phx.A * (1 - x.xd) * fc
     q = max(abs(x.Qc), 1e-3 * c.Qscale) / Ac
     hrc = condensation_htc(c.condensation, r, phx, m, pc, one(q), zero(q), q; L = (1 - x.xd) * fc * phx.L).h
@@ -121,7 +124,7 @@ function _condenser_zones(c::Condenser, x, p)
     # desuperheating zone: water from Tw_m to Tw_out, vapour from Tdis to Td
     Twd = (x.Tw_m + p.Tw_out) / 2
     Cwd = sf.ρ(Twd) * sf.cp(Twd) * c.Vs
-    hwd = h_platehex_wanniarachchi(c.Vs, phx, wprops(Twd))
+    hwd = h_plate(c.secondary_htc, c.Vs, phx, wprops(Twd))
     Tv = (Tdis + Td) / 2
     ρv = ρ_pT(r, pc, Tv; phase = :vapor)
     hrd = h_platehex_wanniarachchi(m / ρv, phx, (ρv, μ_pT(r, pc, Tv; phase = :vapor), λ_pT(r, pc, Tv; phase = :vapor),
@@ -145,7 +148,7 @@ function _subcooling_zone(ΔTsub::Real, c, x, p, Tb, hb, wprops)
     ρl, μl, λl, cpl = ρ_bubble(r, pc), μ_bubble(r, pc), λ_bubble(r, pc), cp_bubble(r, pc)
     Tws = (p.Tw_in + x.Tw_s) / 2
     Cw = sf.ρ(Tws) * sf.cp(Tws) * c.Vs
-    hw = h_platehex_wanniarachchi(c.Vs, phx, wprops(Tws))
+    hw = h_plate(c.secondary_htc, c.Vs, phx, wprops(Tws))
     hl = h_platehex_wanniarachchi(m / ρl, phx, (ρl, μl, λl, cpl))
     U = inv(inv(hw) + inv(hl))
     Cl = m * cpl

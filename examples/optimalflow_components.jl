@@ -28,13 +28,31 @@ const REFRIGERANT = "R290"
 const BRINE = "INCOMP::MEA-28%"
 const DESIGN = EvaporatorDesign(6000., 273., 273 + 40, REFRIGERANT, BRINE; U = 2000., ΔTs = 3., ΔT_l = 1.5)
 const BRINE_PROPS = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), BRINE)   # as the original
-# plate exchangers of the study: `np` plates (2 blind) of L × W (default 0.5 × 0.15 m; ϕ 1.189,
-# b 2 mm, 30°): A = (np − 2) L W ϕ. Plate counts from the model-based sizing (`examples/sizing.jl`): the
-# smallest count with a pinch ≤ 1.5 K (evaporator) / 2 K (condenser) at the design point (was
-# A = Q/(U ΔT_lm) with an assumed U = 2000, `DESIGN.A`).
+# plate exchangers: `study_plates(np)`, the generic plate of the study (0.5 × 0.15 m, ϕ 1.189, b 2 mm,
+# β 60°: A = (np − 2) L W ϕ), or `longo_plate(np)` (library: Longo's commercial BPHE plate, 0.278 ×
+# 0.072 m, ϕ 1.24, β 65°, the plate of the refrigerant correlations).
 study_plates(np; L = 0.5, W = 0.15) = PlateHeatExchanger((np - 2) * L * W * 1.189, L, W; b = 0.002, ϕ = 1.189, β = 60.)
-const EVAPORATOR_PLATES = 21                         # pinch 1.45 K (was 14 plates, A = 1.10 m²)
-const PHX = study_plates(EVAPORATOR_PLATES)
+# Heat exchangers of the machine (user, 2026-12-09): plate, plate counts (`ne` evaporator, `nc`
+# condenser) from `examples/sizing.jl` (`size_machines`), secondary-side correlations and the
+# condenser water flow `Vw` (5 K rise at the heat output `Q1` of the condenser sizing point):
+# - `study_pinch`: the study plate sized on the pinch only (1.5 K evaporator, 2 K condenser; 9i),
+#   Wanniarachchi on both secondary sides (results up to 11d);
+# - `longo_pinch`: Longo's plate on the same pinch targets (what the pinch alone asks for);
+# - `longo_compact` (default): Longo's plate on commercial-practice approaches, pinch ≤ 3 K
+#   (evaporator) and ≤ 5 K (condenser); brine Δp 17.7 kPa (commercial selections: 10–20 kPa), water
+#   2.0 kPa at the design flows. Martin–Lévêque brine, Longo water.
+# Areas (evaporator / condenser): 1.69 / 2.14, 1.56 / 2.18 and 0.57 / 1.04 m².
+const MACHINES = (
+    study_pinch = (plate = study_plates, ne = 21, nc = 26, brine_htc = Wanniarachchi(), water_htc = Wanniarachchi(),
+                   Vw = 3.708788501304741e-4, Q1 = 7710.5),
+    longo_pinch = (plate = longo_plate, ne = 65, nc = 90, brine_htc = MartinLeveque(), water_htc = LongoWater(),
+                   Vw = 3.7079735525e-4, Q1 = 7708.9),
+    longo_compact = (plate = longo_plate, ne = 25, nc = 44, brine_htc = MartinLeveque(), water_htc = LongoWater(),
+                     Vw = 3.6696940591e-4, Q1 = 7629.3))
+const MACHINE = MACHINES.longo_compact
+const EVAPORATOR_PLATES = MACHINE.ne
+const PHX = MACHINE.plate(EVAPORATOR_PLATES)
+const BRINE_HTC = MACHINE.brine_htc
 const λWATER_STAGNANT, λFILL_SENSITIVITY = 0.57, 2.0
 """
     borehole(; Db = 0.115, Dpo = 0.040, SDR = 17, λfill = 1.5, H = 200., gap = 0.0025)
@@ -114,7 +132,8 @@ function heatpump(r, Vf; sf = BRINE_PROPS, Tb = TB, bh = BOREHOLE, speed = 1.0,
                   refrigerant_pressure_drop = default_refrigerant_pressure_drop(r), design = refrigerant_design(r))
     Vs = Vf * DESIGN.Vs
     evap = Evaporator(refrigerant = r, secondaryfluid = sf, plateheatexchanger = PHX, hei = design.hei,
-                      Vs = Vs, Vref = speed * design.Vref, ΔTsup = ΔTSUP, refrigerant_pressure_drop = refrigerant_pressure_drop)
+                      Vs = Vs, Vref = speed * design.Vref, ΔTsup = ΔTSUP, refrigerant_pressure_drop = refrigerant_pressure_drop,
+                      secondary_htc = BRINE_HTC)
     bhx = BoreholeHX(borehole = bh, secondaryfluid = sf, Vs = Vs, λground = λGROUND)
     return ComponentSystem((evaporator = evap, borehole = bhx);
         nodes = (T_cold = (:evaporator => :Ts_out, :borehole => :Tin),

@@ -69,6 +69,7 @@ export NusseltTransition, SmoothTransition, SharpTransition, GnielinskiTransitio
 
 # from "plateheatexchanger.jl"
 export PlateHeatExchanger, h_platehex_wanniarachchi
+export PlateHeatTransfer, Wanniarachchi, MartinLeveque, PowerLawNusselt, LongoWater, h_plate, plate_reynolds, longo_plate
 export counterflow_heatexchanger
 
 #from "heatexchanger.jl"

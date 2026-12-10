@@ -29,16 +29,18 @@ function design_discharge(r; design = refrigerant_design(r))
     return (m = m, h_in = c.h_out, Q1 = m * (c.h_out - h_bubble(r, pc)))
 end
 
-# the condenser of the R290 design, for any refrigerant: plates from the model-based sizing
-# (`examples/sizing.jl`: pinch ≤ 2 K at the design point), water flow of a 5 K rise at its solved
-# heat output `CONDENSER_Q1` (was `condenser_design`: A = Q/(U ΔT_lm), assumed U = 2000, 40 °C)
-const CONDENSER_PLATES, CONDENSER_VS, CONDENSER_Q1 = 26, 3.708788501304741e-4, 7710.5   # pinch 1.92 K (was 8 plates, 0.53 m²)
-const CPHX = study_plates(CONDENSER_PLATES)
+# the condenser of the R290 design, for any refrigerant: from the machine (`MACHINE`, see
+# `optimalflow_components.jl`): plates from the model-based sizing (`examples/sizing.jl`), water flow
+# of a 5 K rise at its solved heat output `CONDENSER_Q1` (before 9i: `condenser_design`,
+# A = Q/(U ΔT_lm), assumed U = 2000, 8 plates, 0.53 m²)
+const CONDENSER_PLATES, CONDENSER_VS, CONDENSER_Q1 = MACHINE.nc, MACHINE.Vw, MACHINE.Q1
+const CPHX = MACHINE.plate(CONDENSER_PLATES)
+const WATER_HTC = MACHINE.water_htc
 const CONDENSER_DESIGN = (A = CPHX.A, Vs = CONDENSER_VS, Q1 = CONDENSER_Q1)
 
 function condenser_system(r, m, h_in; Tw_in = TW_IN, Vs = CONDENSER_DESIGN.Vs)
     cond = Condenser(; refrigerant = r, secondaryfluid = WATER, plateheatexchanger = CPHX, Vs = Vs,
-                     Qscale = CONDENSER_DESIGN.Q1)
+                     Qscale = CONDENSER_DESIGN.Q1, secondary_htc = WATER_HTC)
     return ComponentSystem((condenser = cond,); nodes = (Tw_in = (:condenser => :Tw_in,), Tw_out = (:condenser => :Tw_out,),
             m = (:condenser => :m,), h_in = (:condenser => :h_in,), pc = (:condenser => :pc,), h_out = (:condenser => :h_out,)),
             fixed = (Tw_in = Tw_in, m = m, h_in = h_in))
