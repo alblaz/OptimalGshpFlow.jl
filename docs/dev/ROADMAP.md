@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-10 (feature/refrigerant-charge).
+Last updated: 2026-12-10 (feature/charge-input).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -75,7 +75,8 @@ unconstrained solvers can be used.
 | 12b | `study/compact-machine` | effects (11b) and part load (11c) rerun with the compact machine (`longo_compact`, default since 12) | merged (#91) |
 | 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | merged (#92) |
 | 6c | `study/part-load-valves` | part load (11c) with the valves of 6b: `examples/part_load_valves.jl`; part-load options passed positionally (keyword splats of the valve closure hung inference) | merged (#93) |
-| 7 | `feature/refrigerant-charge` | refrigerant charge as post-processing: `refrigerant_charge(S, u; void, ports, piping, compressor)` (void fractions `Homogeneous`, `Zivi`, `RouhaniAxelsson`; plate channels and ports, lines, shell gas, oil), `charge_limits`, `min_room_area` (IEC 60335-2-40); `examples/charge.jl` | PR |
+| 7 | `feature/refrigerant-charge` | refrigerant charge as post-processing: `refrigerant_charge(S, u; void, ports, piping, compressor)` (void fractions `Homogeneous`, `Zivi`, `RouhaniAxelsson`; plate channels and ports, lines, shell gas, oil), `charge_limits`, `min_room_area` (IEC 60335-2-40); `examples/charge.jl` | merged (#94) |
+| 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -102,7 +103,7 @@ COP; `Compressor(; Δp_suction)` remains for a sensitivity; the discharge line c
 evaporator outlet, ≈ 1–4 % COP for R290 less its vapour-side Δp; its real benefit (superheat
 controlled after it, evaporator outlet near saturation) belongs with the expansion valve (6b) and
 zone switching. Water pump in COP1 done (11d, constant efficiency; pump and efficiency curves
-later, user). Next: (6b) expansion valve, done (6b, 6c), then (7) charge, done (7: post-processing; charge as an input, the subcooling set by it, open). To estimate first: the optimal brine
+later, user). Next: (6b) expansion valve, done (6b, 6c), then (7) charge, done (7: post-processing; 7b: charge as an input). To estimate first: the optimal brine
 flow with a pump efficiency falling at low hydraulic power (small circulators ≈ 10–25 %
 wire-to-water at a few W; at the inverter's 0.4 × design flow η = 0.3 is optimistic).
 
@@ -1962,3 +1963,63 @@ optimum (COP1), R290 [g], Rouhani–Axelsson / Zivi / homogeneous:
   inference hangs on the way, both in the example: a loop over `pairs(MACHINES)` (abstract machine;
   a `map` over the NamedTuple unrolls it), and a `map` of closures returning nested NamedTuples or
   `nothing` (one function per point with flat results).
+
+## `feature/charge-input` (7b, 2026-12-10)
+User decisions: the charge sets the condenser outlet of a critically charged unit (no receiver),
+with undercharge (flash gas) handled from the start by a complementarity; charged to 3 K subcooling
+at B0/W35 (nominal speed, design brine flow), then held; mode on the condenser plus a component
+for the balance; Rouhani–Axelsson with homogeneous as the bracket; studies (a) Tb, (b) COP against
+the charge, (c) the part-load season.
+
+Library: `with_charge(condenser, model; ε = 0.05)`: one unknown `y` [K], `h_out = h_b − cp_l y`;
+`ΔTsub = sp(y)`, `x_out = cp_l sp(−y)/(h_d − h_b)` with `sp(y) = (y + √(y² + ε²))/2` (`sp(y) − sp(−y) = y`:
+the outlet enthalpy exact, `ΔTsub x_out ≈ ε²/4`); the subcooling zone explicit (duty `ṁ cp_l ΔTsub`,
+water heated by it, area from the inverted counter-flow ε-NTU, `ntu_counterflow`), so it shrinks to
+zero without an unknown at a bound (`Qs`, `ysub`, `Tw_s` no longer unknowns); the condensation zone
+ends at `x_out`. `with_charge(evaporator, model)`: its mass on a port `M`. `ChargeBalance(refrigerant,
+M; model, piping, compressor)`: ports `M_e`, `M_c` and the cycle nodes, residual
+`M_e + M_c + lines + compressor − M`. `heatpump_cycle(…; charge)` (with or without a valve, literal
+nodes). The inventory (`_evaporator_charge`, `_condenser_charge`, `_lines_charge`) is shared by the
+residuals and `refrigerant_charge`; the liquid line goes through the void model at the (smoothed)
+quality of `h_liq`, i.e. two-phase with flash gas (−0.1 % on saturated liquid). Validity: flash gas
+(`x_out > 1e-3`) and a condenser full of liquid. Tests (scroll testset, its 3 K solution reused):
+charged to that point the cycle returns 3 K (1e-4 K: `Cw` at the estimated mean), the inventory
+closes the balance, +30 g subcools > 4 K, −30 g lets flash gas through; inverse ε-NTU; the valve +
+charge system builds and infers. JET: no new runtime dispatch. Compile: +20 s in the tests (one new
+system type). Run: same iterations as a fixed subcooling, residual 2 × (324 against 157 µs: the
+inventory, CoolProp σ by central differences under ForwardDiff), solve 1.7–2.1 ×.
+Example fix: `cycle_point` took Q1 as `Qd + Qc + Qs` of the unknowns (the explicit subcooling duty
+was missed); now `ṁ (h_dis − h_liq)`, the same to solver tolerance for the other studies.
+
+`examples/charge_input.jl`, scroll at nominal speed, default machine. Design charge (3 K at B0/W35):
+399 g Rouhani–Axelsson, 282 g homogeneous (COP1 3.671).
+(b) COP1 against the charge at B0/W35 (Rouhani–Axelsson; homogeneous alike in relative terms):
+| × design | 0.6 | 0.8 | 0.9 | 0.95 | 1.0 | 1.05 | 1.1 | 1.2 | 1.3 | 1.35 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| COP1 [%] | −34.4 | −10.2 | −3.5 | −1.5 | 0 | +0.5 | +0.3 | −1.7 | −6.7 | −12.3 |
+| outlet | x 0.48 | x 0.15 | x 0.04 | x 0.006 | 3.0 K | 5.7 K | 7.5 K | 10.7 K | 15.4 K | 21 K, pinch |
+- The classic charge curve: optimum ≈ 1.05 × (5–6 K), flat from 1.0 to 1.15; undercharge costs
+  steeply (flash gas: less condensation area at once and a colder evaporation, Te −8.9 → −5.7 °C at
+  0.6 × through the lower mass flow), overcharge mildly until the liquid fills the condenser (≈ +30 %:
+  condensing 37.7 → 45.6 °C; no solution at 1.4 ×, the subcooling bounded by Tw_in).
+(a) Closed-cycle optimum at Tb 8 / 0 / −5 °C (Tw_in 30 °C): the design charge keeps 2.6–2.8 K (RA) or
+1.8–3.3 K (homogeneous); COP1 within 0.2 % of a fixed 3 K, +0.7–1.2 % against saturated liquid;
+optimal brine flow unchanged.
+(c) Season (demand of the saturated case, inverter and on/off):
+| case | inverter SCOP | on/off SCOP | inverter mean ΔTsub / flash run-hours |
+|---|---|---|---|
+| saturated liquid | 5.426 | 4.501 | 0 |
+| fixed 3 K | 5.485 (+1.1 %) | 4.546 (+1.0 %) | 3.0 K |
+| design charge, Rouhani–Axelsson | 5.008 (−7.7 %) | 4.545 (+1.0 %) | flash gas 4862 run-hours (from ≈ −8 °C up) |
+| design charge, homogeneous | 5.466 (+0.7 %) | 4.549 (+1.1 %) | 1.55 K (1.3–1.6 K at minimum speed) |
+- On/off (nominal speed, the rating mass flux) behaves as at the rating point with either model.
+- With the inverter the void model decides. Rouhani–Axelsson's drift term grows as the mass flux
+  falls (G ≈ 2–3 kg/(m² s) at speed 0.3), the condenser's two-phase zone holds more liquid, the
+  charge runs short: flash gas from −8 °C upwards (outlet ≈ 15 K "below" saturation in enthalpy,
+  x_out ≈ 0.13 at minimum speed), SCOP −7.7 %. Homogeneous: holdup independent of G, the subcooling
+  only falls to 1.3–1.6 K, SCOP −0.3 % against a fixed 3 K. Rouhani–Axelsson is a tube correlation
+  used far below its data at these mass fluxes; no plate-specific void data in the model. Which of
+  the two is right decides whether a receiver-less inverter unit needs a larger charge (or a
+  receiver) for part load: plate void-fraction data (or a measured charge curve at part load) needed.
+- The 16 °C bin of the inverter season found no point with either charge model (323 h, 150 W
+  demand: < 0.5 % of the heat, left out of those SCOPs). Run: 16 min for the four seasons.
