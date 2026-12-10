@@ -2010,7 +2010,7 @@ optimal brine flow unchanged.
 |---|---|---|---|
 | saturated liquid | 5.426 | 4.501 | 0 |
 | fixed 3 K | 5.485 (+1.1 %) | 4.546 (+1.0 %) | 3.0 K |
-| design charge, Rouhani–Axelsson | 5.008 (−7.7 %) | 4.545 (+1.0 %) | flash gas 4862 h (all bins above ≈ −12 °C) |
+| design charge, Rouhani–Axelsson | 5.008 (−7.7 %) | 4.545 (+1.0 %) | flash gas 4862 run-hours (from ≈ −8 °C up) |
 | design charge, homogeneous | 5.466 (+0.7 %) | 4.549 (+1.1 %) | 1.55 K (1.3–1.6 K at minimum speed) |
 - On/off (nominal speed, the rating mass flux) behaves as at the rating point with either model.
 - With the inverter the void model decides. Rouhani–Axelsson's drift term grows as the mass flux
