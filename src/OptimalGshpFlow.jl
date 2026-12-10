@@ -55,6 +55,7 @@ include("components/core.jl")
 include("components/cycle.jl")      # before evaporator.jl: CyclePorts
 include("components/evaporator.jl")
 include("components/condenser.jl")
+include("components/valve.jl")
 include("components/heatpump.jl")
 
 # from "solutiontypes.jl"
@@ -98,6 +99,9 @@ export Condenser, condenser_zones, condenser_profiles, condenser_design, vapour_
 export CyclePorts, Compressor, compression_state, vapour_h_ps, heatpump_cycle, heatpump_guess
 export CompressorModel, ConstantEfficiency, ScrollCompressor, compressor_state, compressor_mass_flow, volumetric_efficiency, with_speed
 export MassFlowMode, ImposedMassFlow, PortMassFlow, with_mass_flow
+export SuperheatMode, FixedSuperheat, ValveSuperheat, with_superheat
+export ExpansionValve, ExpansionValveModel, ThermostaticValve, ElectronicValve, valve_mass_flow, valve_state,
+       superheat_reference, rated_coefficient, thermostatic_scale
 export CondensationModel, LongoJH, longo_jh, Longo2010, nusselt_film_htc, akers_htc, condensation_htc, reynolds_equivalent
 export default_refrigerant_pressure_drop, evaporator_pressure_drop, evaporator_zones, evaporator_profiles, effectiveness_counterflow,
        mixture_boiling_factor
