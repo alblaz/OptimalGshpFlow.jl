@@ -70,9 +70,10 @@ unconstrained solvers can be used.
 | 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | merged (#86; subcooling results corrected in 11c) |
 | 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | merged (#87) |
 | 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | merged (#88) |
-| B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | PR #89 |
-| 12 | `feature/commercial-plate-sizing` | plate heat transfer: common interface `h_plate(model, V, phx, props)` (`Wanniarachchi` default, `MartinLeveque`, `PowerLawNusselt`/`LongoWater`), `secondary_htc` in `Evaporator`/`Condenser`; `longo_plate`; machines in the examples (`MACHINES`: study plate pinch-only, Longo plate pinch-only, Longo plate compact 3 K / 5 K = default); optimal flow redone | PR (on #89) |
-| 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | PR |
+| B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | merged (#89) |
+| 12 | `feature/commercial-plate-sizing` | plate heat transfer: common interface `h_plate(model, V, phx, props)` (`Wanniarachchi` default, `MartinLeveque`, `PowerLawNusselt`/`LongoWater`), `secondary_htc` in `Evaporator`/`Condenser`; `longo_plate`; machines in the examples (`MACHINES`: study plate pinch-only, Longo plate pinch-only, Longo plate compact 3 K / 5 K = default); optimal flow redone | merged (#90) |
+| 12b | `study/compact-machine` | effects (11b) and part load (11c) rerun with the compact machine (`longo_compact`, default since 12) | merged (#91) |
+| 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | PR #92 |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -1774,6 +1775,45 @@ compressor +3.4 %, heat −4.5 %. Its optimal brine flow is lower (0.04–0.07 �
 power at the optimum is similar (25–89 W against 30–78 W). Why the optimum moves (larger approach, higher
 evaporator Δp per flow) is not analysed yet. Results up to 11d (study plate) are the `study_pinch` machine; the new default changes the
 level of every study: rerun the ones that matter (part load, effects) with `longo_compact`.
+
+## `study/compact-machine` (12b, 2026-12-10)
+The studies of 11b (`effects_study`) and 11c (`part_load_season`) rerun with the default machine of 12
+(`longo_compact`: Longo plates 25 / 44, Martin–Lévêque brine, Longo water), no code change; 15 min for
+both in one session (R290). Before: the study machine (`study_pinch`) and, for 11b/11c, before B18
+(plate friction) and the water pump of 11d.
+
+Effects, closed-cycle optimum, COP1* and change against each machine's baseline (Tb 8 / 0 / −5 °C):
+| case | study machine (11b) | compact machine | Vf* compact |
+|---|---|---|---|
+| baseline | 4.755 / 3.985 / 3.636 | 4.226 / 3.687 / 3.413 | 0.936 / 0.520 / 0.445 |
+| scroll compressor | +0.4 / +1.5 / +0.6 % | +2.0 / +1.5 / +0.2 % | 0.927 / 0.532 / 0.466 |
+| subcooling 2 K | +0.9 / +0.9 / +1.0 % | +0.7 / +0.8 / +0.8 % | 0.939 / 0.521 / 0.446 |
+| subcooling 5 K | +1.7 / +1.7 / +1.5 % | +1.4 / +1.5 / +1.6 % | 0.945 / 0.524 / 0.450 |
+| heating curve | +24.9 / +6.9 / 0.0 % | +21.6 / +6.4 / 0.0 % | 0.952 / 0.523 / 0.445 |
+| all (scroll, 2 K, heating curve) | +18.8 / +8.8 / +1.6 % | +20.1 / +8.6 / +1.0 % | 0.935 / 0.531 / 0.468 |
+- The ranking of the effects is unchanged: the water inlet temperature dominates, subcooling and the
+  compressor model give 1–2 %. The scroll gains more at warm ground on the compact machine (+2.0 %
+  against +0.4 %): its condensing temperature is higher (39.2 against 36.5 °C) and its evaporation
+  colder, so the pressure ratio is likely nearer the scroll's built-in one (≈ 4; not checked).
+- The optimal brine flow stays insensitive to the condenser-side effects (±0.02 × design).
+
+Part load, Stockholm season (SMHI bins):
+| | study machine (11c) | compact machine |
+|---|---|---|
+| design heat output (−18 °C) | 5487 W | 5264 W |
+| season heat (demand ∝ design output) | 12 748 kWh | 12 230 kWh |
+| inverter SCOP / electricity / pumps | 5.71 / 2232 / 47 kWh | 5.43 (−5.0 %) / 2254 / 54 kWh |
+| on/off SCOP / electricity / pumps | 4.92 / 2591 / 78 kWh | 4.50 (−8.5 %) / 2717 / 66 kWh |
+| inverter over on/off | +16 % | +21 % |
+- The compact machine loses less with the inverter (−5 %) than on/off (−8.5 %), so the inverter gain
+  grows (+21 %); likely because part speed relieves the smaller exchangers' temperature differences
+  more (the mechanism of 11c), not analysed further.
+- Inverter brine flow: optimum 0.6 × design at −20 °C, 0.5 down to −8 °C, 0.4 near 0 °C, and at
+  the lower end of the grid (0.3) at 4–8 °C: extend `PART_FLOWS` below 0.3 to resolve it (pump energy
+  54 kWh/year, small). On/off: 0.5–0.6 most of the season (0.8 on the design day, 0.9 above 12 °C where
+  it runs 2–10 % of the time).
+- The season heat is scaled to each machine's design output (the building is sized to the machine):
+  compare SCOPs, not energies.
 
 ## `feature/expansion-valve` (6b, 2026-12-10)
 User decisions: thermostatic and electronic valves, catalog data, superheat ≥ 1 K (two zones; below,
