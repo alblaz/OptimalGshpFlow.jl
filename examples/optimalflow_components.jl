@@ -216,8 +216,11 @@ Flow factor `Vf` that maximises `k` (`:COP1` or `:COP2`), refined by a parabola 
 grid point and its two neighbours (no extra solve); with `valid = true`, among the points without
 validity issues only. `at_bound = true` when the best point is the first or last of the grid.
 """
-function optimum(rows, k; valid = true)
-    pts = valid ? filter(x -> isempty(x.issues), rows) : rows
+# `ignore`: prefixes of issue messages that do not invalidate a point (e.g. the superheat pinch of a
+# valve-controlled evaporator, examples/valve.jl)
+function optimum(rows, k; valid = true, ignore = ())
+    ok(x) = all(m -> any(q -> startswith(m, q), ignore), x.issues)
+    pts = valid ? filter(ok, rows) : rows
     sort!(pts; by = x -> x.Vf)
     y = [getfield(x, k) for x in pts]
     i = argmax(y)
