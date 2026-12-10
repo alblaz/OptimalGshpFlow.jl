@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-10 (feature/expansion-valve).
+Last updated: 2026-12-10 (study/part-load-valves).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -73,7 +73,8 @@ unconstrained solvers can be used.
 | B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | merged (#89) |
 | 12 | `feature/commercial-plate-sizing` | plate heat transfer: common interface `h_plate(model, V, phx, props)` (`Wanniarachchi` default, `MartinLeveque`, `PowerLawNusselt`/`LongoWater`), `secondary_htc` in `Evaporator`/`Condenser`; `longo_plate`; machines in the examples (`MACHINES`: study plate pinch-only, Longo plate pinch-only, Longo plate compact 3 K / 5 K = default); optimal flow redone | merged (#90) |
 | 12b | `study/compact-machine` | effects (11b) and part load (11c) rerun with the compact machine (`longo_compact`, default since 12) | merged (#91) |
-| 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | PR #92 |
+| 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | merged (#92) |
+| 6c | `study/part-load-valves` | part load (11c) with the valves of 6b: `examples/part_load_valves.jl`; part-load options passed positionally (keyword splats of the valve closure hung inference) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -100,7 +101,7 @@ COP; `Compressor(; Δp_suction)` remains for a sensitivity; the discharge line c
 evaporator outlet, ≈ 1–4 % COP for R290 less its vapour-side Δp; its real benefit (superheat
 controlled after it, evaporator outlet near saturation) belongs with the expansion valve (6b) and
 zone switching. Water pump in COP1 done (11d, constant efficiency; pump and efficiency curves
-later, user). Next: (6b) expansion valve, then (7) charge. To estimate first: the optimal brine
+later, user). Next: (6b) expansion valve, done (6b, 6c), then (7) charge. To estimate first: the optimal brine
 flow with a pump efficiency falling at low hydraulic power (small circulators ≈ 10–25 %
 wire-to-water at a few W; at the inverter's 0.4 × design flow η = 0.3 is optimistic).
 
@@ -1870,5 +1871,40 @@ perfect control at 3.5 K:
   factory valve: 4.133 against 4.148): the jump of Vf* to 0.55 is the choice between the two maxima,
   not a valve effect; the optimum is ill-defined there.
 - Caveats: steady state (no hunting); MSS not modelled (adaptive mode); one valve size each; the TXV
-  characteristic scaled from a smaller valve; bulb charge = the system refrigerant; part load not run
-  with valves yet (a thermostatic valve's superheat rises at low te and low load: worth a part-load run).
+  characteristic scaled from a smaller valve; bulb charge = the system refrigerant; part load: see 6c.
+
+## `study/part-load-valves` (6c, 2026-12-10)
+The season of 11c (`part_load_season`: Stockholm bins, inverter and on/off, best brine flow of
+`PART_FLOWS` per bin) with the valve cases of 6b (`valve_cases`), default machine (compact Longo).
+`examples/part_load_valves.jl` (`part_load_valves`, `report_part_load_valves`); `part_load_season`
+takes `valve`, `ignore` (superheat pinch accepted, as in 6b) and `Qd`: all cases share the demand
+of the perfect control (design output 5264 W), so energies compare directly. 6.2 min for the four
+cases (R290, one session).
+
+Inference hang: forwarding `valve` through keyword splats (`bin_operation` → `speed_for(…; kw...)`
+→ `part_point(…; kw...)`) left `bin_operation` in inference for > 25 min on Julia 1.13 (samples in
+`typeinf`/`_limit_type_size`; `valve = nothing` compiled in 5 s, each callee alone in seconds). The
+options now go as one positional NamedTuple (`opts`, default `NO_VALVE`): 1.7 s.
+
+| case | inverter SCOP | on/off SCOP | inverter over on/off | ΔTsup (run-weighted) inv / on-off | design output |
+|---|---|---|---|---|---|
+| perfect control (3.5 K) | 5.426 | 4.501 | +20.6 % | 3.50 / 3.50 | 5264 W |
+| electronic, factory (4/6/10 K) | 5.286 (−2.6 %) | 4.449 (−1.2 %) | +18.8 % | 6.46 / 7.53 | 5048 W |
+| electronic, heat pump (2/3/5 K) | 5.430 (+0.1 %) | 4.499 (−0.0 %) | +20.7 % | 3.25 / 3.82 | 5264 W |
+| thermostatic (3 + 4 K) | 5.402 (−0.4 %) | 4.463 (−0.9 %) | +21.0 % | 4.54 / 6.87 | 5105 W |
+- Electronic, factory: the inverter loses most (−2.6 %). At low speed the ETS 6-18 runs at 18–34 %
+  opening, where the EKD reference is still 6–6.5 K (Min SH 6 K at 10 %): the superheat does not
+  follow the load down, while the evaporator's temperature difference shrinks; Te 1.1–1.6 K below
+  the perfect control in most bins. On/off runs at full flow (opening 0.31–0.55, 7–8 K).
+- Thermostatic: the opposite. Its superheat follows the flow toward the static 3 K, 4.4–4.6 K at
+  the minimum speed (the season's bulk, 0 to 16 °C) against 6.4–7.3 K on/off; so it costs only 0.4 %
+  with the inverter and the inverter gain grows slightly (+21.0 %).
+- Heat-pump settings: within 0.1 % of the perfect control in both modes (the reference falls with
+  the opening: 3.2–3.6 K at the inverter's 0.2–0.35, 3.5–4.2 K on/off).
+- Lower capacity at the design day with the factory electronic valve and the thermostatic valve
+  (−4 / −3 %); backup heat stays ≈ 0 (hardly any hours below −17 °C).
+- Optimal brine flow: with the factory electronic valve the inverter's optimum moves down by
+  0.1 × design (0.3–0.4 from −12 to 0 °C against 0.4–0.5): a colder evaporation favours less pump;
+  pump energy 44 against 54 kWh. The lower grid end 0.3 still binds above 0 °C (as in 12b).
+- Caveats: steady state (no hunting, valve stability at small openings not modelled: the EKD's
+  10 % lower bound is respected, opening ≥ 0.18); the TXV characteristic and bulb as in 6b.
