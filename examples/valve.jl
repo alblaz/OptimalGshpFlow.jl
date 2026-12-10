@@ -16,7 +16,7 @@ Usage:
     r290 = ClapeyronRefrigerant("R290")
     res = valve_study(r290); report_valves(res)
 =#
-include(joinpath(@__DIR__, "cycle_optimal_flow.jl"))
+@isdefined(study_cycle_tb) || include(joinpath(@__DIR__, "cycle_optimal_flow.jl"))   # once (part_load_valves.jl)
 
 const VALVE_TBS = 273.15 .+ (8.0, 0.0, -5.0)
 

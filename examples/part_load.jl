@@ -51,28 +51,36 @@ function safe_solve(S, u0)
 end
 
 # one closed-cycle point; warm start from `u0` (same system size), else the default guess
-function part_point(r, sc, Tb, Tw_in, Vf, u0)
+# `opts = (valve, ignore)`: as in `cycle_system` and `optimum` (examples/valve.jl); positional, not
+# forwarded keywords: keyword splats nest the valve closure in `Pairs` types and inference of
+# `bin_operation` did not finish (Julia 1.13)
+const NO_VALVE = (valve = nothing, ignore = ())
+function part_point(r, sc, Tb, Tw_in, Vf, u0, opts = NO_VALVE)
     try
-        return _part_point(r, sc, Tb, Tw_in, Vf, u0)
+        return _part_point(r, sc, Tb, Tw_in, Vf, u0, opts.valve, opts.ignore)
     catch e                                        # non-physical point (post-processing): no point
         e isa InterruptException && rethrow()
         return nothing
     end
 end
-function _part_point(r, sc, Tb, Tw_in, Vf, u0)
-    S = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = Tw_in, compressor_model = sc)
+function _part_point(r, sc, Tb, Tw_in, Vf, u0, valve, ignore)
+    S = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = Tw_in, compressor_model = sc, valve = valve)
     s = u0 === nothing ? (ok = false, u = Float64[]) : safe_solve(S, u0)
     s.ok || (s = safe_solve(S, cycle_guess(S, Tb)))
     s.ok || return nothing
     c = cycle_point(S, s.u)
-    return (u = s.u, Q1 = c.Q1, W = c.W, P = c.Ppump, ok = isempty(c.issues))
+    ok = all(m -> any(q -> startswith(m, q), ignore), c.issues)
+    return (u = s.u, Q1 = c.Q1, W = c.W, P = c.Ppump, ok = ok, ΔTsup = c.ΔTsup, Te = c.Te, y = _opening(S, s.u))
 end
 
+# electronic valve opening (NaN without one, or for a thermostatic valve)
+_opening(S, u) = haskey(S.components, :valve) ? Float64(get(get(physical(S, u), :valve, (;)), :y, NaN)) : NaN
+
 # speed delivering the demand Q (Newton on Q1 ∝ speed, ≤ 6 steps, 0.1 %); nothing if no solution
-function speed_for(r, sc, Tb, Tw_in, Vf, Q, u0; speed0 = 1.0)
+function speed_for(r, sc, Tb, Tw_in, Vf, Q, u0, opts = NO_VALVE; speed0 = 1.0)
     f, p = speed0, nothing
     for _ in 1:6
-        p = part_point(r, with_speed(sc, f), Tb, Tw_in, Vf, u0)
+        p = part_point(r, with_speed(sc, f), Tb, Tw_in, Vf, u0, opts)
         p === nothing && return nothing
         u0 = p.u
         abs(p.Q1 / Q - 1) < 1e-3 && return (speed = f, p...)
@@ -87,22 +95,24 @@ end
 Best operation over `PART_FLOWS` of one climate bin (`mode` `:inverter` or `:onoff`): delivered
 demand, energy use per hour (compressor, brine pumps, backup), run fraction, speed, optimal flow.
 """
-function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), season = SeasonHeatingCurve(), u0 = nothing)
+function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), season = SeasonHeatingCurve(), u0 = nothing,
+                       valve = nothing, ignore = ())
+    opts = (valve = valve, ignore = ignore)
     h = hc(bin.TOut)
     Q = h.q * Qd
     Tb, Tw_in = season_Tb(season, bin.TOut), h.TRet
     Q ≤ 0 && return (TOut = bin.TOut, Tb = Tb, Tw_in = Tw_in, Q = 0.0, E = 0.0, Eh = 0.0, Ep = 0.0, Eb = 0.0, run = 0.0, speed = 0.0,
-                     Vf = NaN, u = u0)
+                     Vf = NaN, ΔTsup = NaN, Te = NaN, y = NaN, u = u0)
     fmin, fmax = SPEED_RANGE
     best = nothing
     for Vf in PART_FLOWS
         p = if mode === :inverter
-            q = speed_for(r, sc, Tb, Tw_in, Vf, Q, u0)
+            q = speed_for(r, sc, Tb, Tw_in, Vf, Q, u0, opts)
             q === nothing ? nothing :
-            q.speed < fmin ? (s = part_point(r, with_speed(sc, fmin), Tb, Tw_in, Vf, q.u); s === nothing ? nothing : (speed = fmin, s...)) :
-            q.speed > fmax ? (s = part_point(r, with_speed(sc, fmax), Tb, Tw_in, Vf, q.u); s === nothing ? nothing : (speed = fmax, s...)) : q
+            q.speed < fmin ? (s = part_point(r, with_speed(sc, fmin), Tb, Tw_in, Vf, q.u, opts); s === nothing ? nothing : (speed = fmin, s...)) :
+            q.speed > fmax ? (s = part_point(r, with_speed(sc, fmax), Tb, Tw_in, Vf, q.u, opts); s === nothing ? nothing : (speed = fmax, s...)) : q
         else
-            s = part_point(r, sc, Tb, Tw_in, Vf, u0); s === nothing ? nothing : (speed = sc.speed, s...)
+            s = part_point(r, sc, Tb, Tw_in, Vf, u0, opts); s === nothing ? nothing : (speed = sc.speed, s...)
         end
         (p === nothing || !p.ok) && continue
         u0 = p.u
@@ -111,38 +121,42 @@ function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), se
         E = run * (p.W + p.P) + Eb                    # mean electric power [W]
         (best === nothing || E < best.E) &&
             (best = (TOut = bin.TOut, Tb = Tb, Tw_in = Tw_in, Q = Q, E = E, Eh = run * p.W, Ep = run * p.P, Eb = Eb, run = run,
-                     speed = p.speed, Vf = Vf, u = p.u))
+                     speed = p.speed, Vf = Vf, ΔTsup = p.ΔTsup, Te = p.Te, y = p.y, u = p.u))
     end
     return best
 end
 
 """
-    part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), log = devnull) -> NamedTuple
+    part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), valve = nothing, ignore = (), Qd = nothing,
+                     log = devnull) -> NamedTuple
 
-Design heat output `Qd` (nominal speed, design day) and, for each mode, the operation in every bin.
+Design heat output `Qd` (nominal speed, design day; computed when `nothing`, else given, e.g. the
+perfect-control machine's, so that cases share the demand) and, for each mode, the operation in
+every bin. `valve`, `ignore`: as in `cycle_system` and `optimum`.
 """
 function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc = HeatingCurve(), season = SeasonHeatingCurve(),
-                          log = devnull)
+                          valve = nothing, ignore = (), Qd = nothing, log = devnull)
     sc = ScrollCompressor(; Vs = scroll_model(r).Vs, η_drive = DRIVE_EFFICIENCY)
     sc_fixed = ScrollCompressor(; Vs = sc.Vs)
     Tb_d, Tw_d = season.Tb_cold, hc(hc.TOut_nominal).TRet
-    d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing)
-    Qd = d.Q1
-    _log(log, r.name, ": design heat output ", round(Qd), " W")
+    d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing, (valve = valve, ignore = ignore))
+    Qd === nothing && (Qd = d.Q1)
+    _log(log, r.name, ": design heat output ", round(Qd), " W (machine: ", round(d.Q1), " W)")
     res = map(modes) do mode
         u0 = d.u
         ops = []
         for b in sort(bins; by = b -> b.TOut)          # cold to warm: warm starts follow the season
             _log(log, r.name, " ", mode, " ", b.TOut - 273.15)
             # on/off: fixed-speed compressor, no frequency converter
-            o = bin_operation(r, mode === :inverter ? sc : sc_fixed, b, Qd; mode = mode, hc = hc, season = season, u0 = u0)
+            o = bin_operation(r, mode === :inverter ? sc : sc_fixed, b, Qd; mode = mode, hc = hc, season = season, u0 = u0,
+                              valve = valve, ignore = ignore)
             o === nothing && (@warn "$(r.name) $mode: no operating point at $(b.TOut - 273.15) °C"; continue)
             push!(ops, (o..., hours = b.hours))
             o.u === nothing || (u0 = o.u)
         end
         mode => ops
     end
-    return (name = r.name, Qd = Qd, modes = res)
+    return (name = r.name, Qd = Qd, Qmachine = d.Q1, modes = res)
 end
 
 function report_part_load(pl)
@@ -152,11 +166,12 @@ function report_part_load(pl)
         Ep = sum(o.Ep * o.hours for o in ops); Eb = sum(o.Eb * o.hours for o in ops)
         @printf("%-9s SCOP %.3f | heat %6.0f kWh, electricity %5.0f kWh (pumps %4.0f, backup %4.0f)\n", mode, Q / E,
                 Q / 1e3, E / 1e3, Ep / 1e3, Eb / 1e3)
-        @printf("  %6s %6s %6s %7s %6s %5s %5s %6s\n", "TOut", "Tb", "Tw_in", "demand", "speed", "run", "Vf*", "COP")
+        @printf("  %6s %6s %6s %7s %6s %5s %5s %6s %6s %6s %5s\n", "TOut", "Tb", "Tw_in", "demand", "speed", "run", "Vf*", "COP",
+                "ΔTsup", "Te", "y")
         for o in ops
             round(Int, o.TOut - 273.15) % 4 == 0 || continue
-            @printf("  %6.1f %6.1f %6.1f %7.0f %6.2f %5.2f %5.2f %6.2f\n", o.TOut - 273.15, o.Tb - 273.15, o.Tw_in - 273.15, o.Q,
-                    o.speed, o.run, o.Vf, o.E > 0 ? o.Q / o.E : NaN)
+            @printf("  %6.1f %6.1f %6.1f %7.0f %6.2f %5.2f %5.2f %6.2f %6.2f %6.2f %5.2f\n", o.TOut - 273.15, o.Tb - 273.15,
+                    o.Tw_in - 273.15, o.Q, o.speed, o.run, o.Vf, o.E > 0 ? o.Q / o.E : NaN, o.ΔTsup, o.Te - 273.15, o.y)
         end
     end
 end
