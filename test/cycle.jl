@@ -62,6 +62,36 @@
             compressor = comp, condenser = cond, borehole = bhx, Tb = 281.15, Tw_in = 303.15)
     @test_throws ArgumentError Evaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = evap.plateheatexchanger,
                                           hei = nothing, Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
+
+    # refrigerant charge (item 7): post-processing of this solution
+    pev, pcd = n.p_suc, n.pc
+    ρl, ρv, σ = ρ_bubble(r, pev), ρ_dew(r, pev), surface_tension(r, pev)
+    models = (Homogeneous(), Zivi(), RouhaniAxelsson())
+    @test all(m -> void_fraction(m, 0.0, ρl, ρv, 15.0, σ) == 0 && void_fraction(m, 1.0, ρl, ρv, 15.0, σ) ≈ 1, models)
+    # slip lowers the void fraction; the drift term more at the low mass flux of plate channels, and
+    # vanishes at high G (Rouhani–Axelsson's distribution parameter alone)
+    α = [void_fraction(m, 0.3, ρl, ρv, 15.0, σ) for m in models]
+    @test α[1] > α[2] > α[3]
+    @test void_fraction(RouhaniAxelsson(), 0.3, ρl, ρv, 1e7, σ) ≈ (0.3 / ρv) / ((1 + 0.12 * 0.7) * (0.3 / ρv + 0.7 / ρl)) rtol = 1e-5
+    # zone means: the homogeneous closed form and the quadrature of the others against a midpoint rule
+    mid(m, x1, x2) = sum(OptimalGshpFlow._twophase_ρ(m, x1 + (x2 - x1) * (i - 0.5) / 4000, ρl, ρv, 15.0, σ) for i in 1:4000) / 4000
+    for m in models
+        @test twophase_density(m, r, pev, 0.0, 1.0, 15.0) ≈ mid(m, 0.0, 1.0) rtol = 1e-3       # quadrature 3e-4 (Zivi)
+        @test twophase_density(m, r, pev, 0.25, 0.25, 15.0) ≈ mid(m, 0.25, 0.25) rtol = 1e-8
+    end
+    phx = evap.plateheatexchanger
+    @test channel_volume(phx) ≈ (phx.np - 1) / 2 * phx.b * phx.W * phx.L
+    c = [@inferred(refrigerant_charge(S, u; void = m)) for m in (Homogeneous(), RouhaniAxelsson())]
+    @test c[1].total < refrigerant_charge(S, u; void = Zivi()).total < c[2].total
+    cR = c[2]
+    @test cR.total ≈ sum(sum(getfield(cR, k)[j] for j in keys(getfield(cR, k)) if j !== :volume) for k in (:evaporator, :condenser, :lines, :compressor))
+    # condensation zone between all vapour and all liquid; no subcooling zone without ΔTsub
+    Vcond = (1 - x.condenser.xd) * channel_volume(cond.plateheatexchanger)
+    @test Vcond * ρ_dew(r, pcd) < cR.condenser.condensation < Vcond * ρ_bubble(r, pcd) && cR.condenser.subcooling == 0
+    @test cR.compressor.oil ≈ 0.96 * 0.1 / 0.9 && cR.lines.liquid ≈ (π / 4 * 0.0079^2 + 5e-5) * ρ_bubble(r, pcd)
+    # IEC 60335-2-40 thresholds (R290) and the room-area formula, inverted
+    @test charge_limits().m1 ≈ 0.152 && charge_limits().m2 ≈ 0.988
+    @test 2.5 * 0.038^(5/4) * 0.6 * sqrt(min_room_area(0.3)) ≈ 0.3
 end
 
 # Scroll compressor (semi-empirical, own displacement): the fit to the ZB12KCU data (Byström &
