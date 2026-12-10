@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-10 (study/compact-machine).
+Last updated: 2026-12-10 (feature/expansion-valve).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -72,7 +72,8 @@ unconstrained solvers can be used.
 | 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | merged (#88) |
 | B18 | `fix/plate-friction-angle` | plate friction: `f_Martin` missing a square root (ξ₀² at φ = 0); one chevron-angle convention, `PlateHeatExchanger.β` from the flow direction (default 60, hard plate), Wanniarachchi takes `90 − β` (heat transfer unchanged); the pressure drops (Martin brine/water/vapour, Amalfi) had read the hard plate as a soft one: evaporator brine Δp 2.9 → 10.4 kPa at the design flow | merged (#89) |
 | 12 | `feature/commercial-plate-sizing` | plate heat transfer: common interface `h_plate(model, V, phx, props)` (`Wanniarachchi` default, `MartinLeveque`, `PowerLawNusselt`/`LongoWater`), `secondary_htc` in `Evaporator`/`Condenser`; `longo_plate`; machines in the examples (`MACHINES`: study plate pinch-only, Longo plate pinch-only, Longo plate compact 3 K / 5 K = default); optimal flow redone | merged (#90) |
-| 12b | `study/compact-machine` | effects (11b) and part load (11c) rerun with the compact machine (`longo_compact`, default since 12) | PR |
+| 12b | `study/compact-machine` | effects (11b) and part load (11c) rerun with the compact machine (`longo_compact`, default since 12) | merged (#91) |
+| 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | PR #92 |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -1813,3 +1814,61 @@ Part load, Stockholm season (SMHI bins):
   it runs 2–10 % of the time).
 - The season heat is scaled to each machine's design output (the building is sized to the machine):
   compare SCOPs, not energies.
+
+## `feature/expansion-valve` (6b, 2026-12-10)
+User decisions: thermostatic and electronic valves, catalog data, superheat ≥ 1 K (two zones; below,
+zone switching, a separate step). The constant superheat stays the default (no valve).
+
+Data (Danfoss, downloaded data sheets):
+- ETS 6 (electric, AI227986437323en): R290 capacity tables per orifice, fully open, 0 K subcooling and
+  superheat, te +10…−30 °C, tc 30…50 °C. `C = m/√(ρ_l Δp)` (ρ_l saturated at pc) is constant within
+  0.1 % over the 42 points of the ETS 6-18: Danfoss rates with the orifice law; its subcooling
+  correction (R290 1.04 at 4 K) is the enthalpy gain only. Capacity control range 10–100 %, opening
+  taken linear (the data sheet gives capacity against pulses only as a chart). ETS 6-18: 10–11 kW
+  fully open for R290 in our range (the 6 kW design at ≈ 55 %; the ETS 6-14, 6.0–6.4 kW, has no margin).
+- EKD 316 (superheat controller, AI215386429656en): load-defined reference through three points,
+  factory 4 K (loads < 10 %), 6 K (Min SH), 10 K (Max SH); the curve to lie between the MSS curve and
+  the evaporator's mean temperature difference; references below ≈ 2–4 K risk liquid carry-over. An
+  adaptive MSS mode exists, but no published MSS curve for plates: not modelled.
+- TD 1 (thermostatic, AI218286432213en-000601): R290 capacities at opening superheat 4 K, orifices
+  0–5, te −40…+15 °C, tc 25…55 °C, liquid 4 K subcooled; static superheat 3 K (store listing).
+  Capacity falls steeply at low te (orifice 5, tc 35 °C: 5.45 kW at 0 °C, 3.15 kW at −20 °C): the
+  bulb's pressure–temperature slope. Fit `C_r = k (p_sat(te + 7 K) − p_sat(te) − p0)(1 − b (pc − 12 bar))`
+  (k 1.082e-11 m²/Pa, p0 16 kPa, b 1.85e-7 /Pa) within ±5.5 % for te −30…+10 °C; orifice 5 gives only
+  ≈ 5.4 kW at our design point: the characteristic is scaled to rate the design duty
+  (`thermostatic_scale`, factor 1.11 for the test machine).
+
+Library: `SuperheatMode` (`FixedSuperheat` default, `ValveSuperheat`: ΔTsup an unknown, `Above(1, 1)`),
+`with_superheat`; `ExpansionValve` component (ports `pc`, `p_suc`, `T_suc`, `m`; thermostatic: flow
+residual; electronic: opening `y` and a Fischer–Burmeister complementarity between `1 − y ≥ 0` and
+`ΔT − SH_ref(y) ≥ 0`, so a saturated valve needs no regime switch); `heatpump_cycle(…; valve)` (its own
+method with literal nodes: concrete on Julia 1.10); `valve_mass_flow`, `valve_state`,
+`superheat_reference`, `rated_coefficient`, `thermostatic_scale`. Bulb pressure in the residuals by
+Newton on `T_dew` (`_dew_pressure_near`; the spline's `_p_dew` is CoolProp, not AD). Tests (33):
+catalog points (ETS 1 %, TD 1 6 %), an electronic valve with a fixed 3.5 K setpoint reproduces the
+no-valve cycle (1e-6), factory settings, heat-pump settings, a saturated valve, the thermostatic
+valve. JET: no new runtime dispatch in `residual!` (only the known `uniform_Tb_coeffs`).
+
+Finding: the catalog superheats are generic. A brine evaporator has only ≈ 7–8 K between the brine
+inlet and the evaporation, so the factory EKD curve (6–10 K) and the TD 1 (3 + 4 K) put the superheat
+at the brine inlet (superheat pinch, a validity issue: accepted in the valve study, `optimum(…; ignore)`)
+and pull the evaporation down. Heat-pump settings (2 / 3 / 5 K) avoid it.
+
+`examples/valve.jl`, default machine (compact Longo plates), closed-cycle optimum, COP1* against a
+perfect control at 3.5 K:
+| case | Tb 8 °C: Vf* / COP1* / ΔTsup / Te | Tb 0 °C | Tb −5 °C |
+|---|---|---|---|
+| perfect control (3.5 K) | 0.936 / 4.226 / 3.50 / −0.79 | 0.520 / 3.687 / 3.50 / −9.86 | 0.445 / 3.413 / 3.50 / −14.17 |
+| electronic, factory (4/6/10 K) | 0.554 / −1.8 % / 7.60 / −3.89 | 0.456 / −0.8 % / 7.18 / −10.67 | 0.397 / −0.6 % / 6.96 / −14.95 |
+| electronic, heat pump (2/3/5 K) | 0.935 / −0.1 % / 3.93 / −0.85 | 0.519 / −0.0 % / 3.63 / −9.87 | 0.445 / −0.0 % / 3.51 / −14.18 |
+| thermostatic (3 + 4 K) | 0.915 / −1.4 % / 6.82 / −2.05 | 0.474 / −0.6 % / 6.59 / −10.52 | 0.409 / −0.5 % / 6.51 / −14.83 |
+- Generic superheat settings cost 0.5–1.8 % COP1, most at warm ground (Te up to 3.1 K lower); tuned
+  heat-pump settings recover it (within 0.1 % of the perfect control, whose 3.5 K they bracket).
+- The optimal brine flow falls with the higher superheats (−0.04…−0.06 × design at 0 and −5 °C).
+  At Tb 8 °C COP1(Vf) has two nearly equal maxima, ≈ 0.6 and ≈ 0.9 × design, on either side of the
+  borehole's laminar–turbulent dip at ≈ 0.8 (perfect control: 4.222 at 0.9 against 4.196 at 0.6;
+  factory valve: 4.133 against 4.148): the jump of Vf* to 0.55 is the choice between the two maxima,
+  not a valve effect; the optimum is ill-defined there.
+- Caveats: steady state (no hunting); MSS not modelled (adaptive mode); one valve size each; the TXV
+  characteristic scaled from a smaller valve; bulb charge = the system refrigerant; part load not run
+  with valves yet (a thermostatic valve's superheat rises at low te and low load: worth a part-load run).

@@ -26,7 +26,7 @@ const TBS_CYCLE = 273.15 .+ (8.0, 0.0, -5.0)
 function cycle_system(r; Vf = 1.0, Tb = TB, Tw_in = TW_IN, design = refrigerant_design(r), sf = BRINE_PROPS,
                       condensation = LongoJH(), evaporator_phx = PHX, condenser_phx = CPHX, ΔTsup = ΔTSUP,
                       bh = BOREHOLE, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, brine_htc = BRINE_HTC,
-                      water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs)
+                      water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs, valve = nothing)
     Vs = Vf * DESIGN.Vs
     evap = Evaporator(refrigerant = r, secondaryfluid = sf, plateheatexchanger = evaporator_phx, hei = nothing,
                       hei_nominal = design.hei, Vs = Vs, Vref = design.Vref, ΔTsup = ΔTsup, secondary_htc = brine_htc)
@@ -34,7 +34,10 @@ function cycle_system(r; Vf = 1.0, Tb = TB, Tw_in = TW_IN, design = refrigerant_
     cond = Condenser(refrigerant = r, secondaryfluid = WATER, plateheatexchanger = condenser_phx, Vs = water_Vs,
                      Qscale = CONDENSER_DESIGN.Q1, condensation = condensation, ΔTsub = ΔTsub, secondary_htc = water_htc)
     bhx = BoreholeHX(borehole = bh, secondaryfluid = sf, Vs = Vs, λground = λGROUND)
-    return heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = Tw_in)
+    # valve: `nothing` (perfect superheat control at ΔTsup) or a function of the refrigerant returning
+    # an `ExpansionValveModel` (examples/valve.jl)
+    v = valve === nothing ? nothing : ExpansionValve(refrigerant = r, model = valve(r))
+    return heatpump_cycle(evaporator = evap, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = Tw_in, valve = v)
 end
 
 # heat output of the condenser: desuperheating + condensation (+ subcooling, if the zone exists)
@@ -73,7 +76,7 @@ function cycle_point(S, u)
     Pb = pump_power(es, bs, BRINE_PROPS)
     Pw = pumping_power(condenser, port_values(S, u, :condenser), ηPUMP)
     P = Pb + Pw
-    return (Te = T_dew(r, n.p_suc), T_bubble = T_bubble(r, n.pc), T_dew = T_dew(r, n.pc), Tdis = vapour_T_ph(r, n.pc, n.h_dis),
+    return (Te = T_dew(r, n.p_suc), ΔTsup = n.T_suc - T_dew(r, n.p_suc), T_bubble = T_bubble(r, n.pc), T_dew = T_dew(r, n.pc), Tdis = vapour_T_ph(r, n.pc, n.h_dis),
             Tw_out = n.Tw_out, Ts_out = n.T_cold, m = n.m, Q1 = Q1, Q2 = Q2, W = W, Pbrine = Pb, Pwater = Pw, Ppump = P,
             COP1 = Q1 / (W + P),
             issues = String[i.message for i in validity_issues(S, u)])
