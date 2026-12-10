@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-10 (study/part-load-valves).
+Last updated: 2026-12-10 (feature/refrigerant-charge).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -74,7 +74,8 @@ unconstrained solvers can be used.
 | 12 | `feature/commercial-plate-sizing` | plate heat transfer: common interface `h_plate(model, V, phx, props)` (`Wanniarachchi` default, `MartinLeveque`, `PowerLawNusselt`/`LongoWater`), `secondary_htc` in `Evaporator`/`Condenser`; `longo_plate`; machines in the examples (`MACHINES`: study plate pinch-only, Longo plate pinch-only, Longo plate compact 3 K / 5 K = default); optimal flow redone | merged (#90) |
 | 12b | `study/compact-machine` | effects (11b) and part load (11c) rerun with the compact machine (`longo_compact`, default since 12) | merged (#91) |
 | 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | merged (#92) |
-| 6c | `study/part-load-valves` | part load (11c) with the valves of 6b: `examples/part_load_valves.jl`; part-load options passed positionally (keyword splats of the valve closure hung inference) | PR |
+| 6c | `study/part-load-valves` | part load (11c) with the valves of 6b: `examples/part_load_valves.jl`; part-load options passed positionally (keyword splats of the valve closure hung inference) | merged (#93) |
+| 7 | `feature/refrigerant-charge` | refrigerant charge as post-processing: `refrigerant_charge(S, u; void, ports, piping, compressor)` (void fractions `Homogeneous`, `Zivi`, `RouhaniAxelsson`; plate channels and ports, lines, shell gas, oil), `charge_limits`, `min_room_area` (IEC 60335-2-40); `examples/charge.jl` | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -101,7 +102,7 @@ COP; `Compressor(; Δp_suction)` remains for a sensitivity; the discharge line c
 evaporator outlet, ≈ 1–4 % COP for R290 less its vapour-side Δp; its real benefit (superheat
 controlled after it, evaporator outlet near saturation) belongs with the expansion valve (6b) and
 zone switching. Water pump in COP1 done (11d, constant efficiency; pump and efficiency curves
-later, user). Next: (6b) expansion valve, done (6b, 6c), then (7) charge. To estimate first: the optimal brine
+later, user). Next: (6b) expansion valve, done (6b, 6c), then (7) charge, done (7: post-processing; charge as an input, the subcooling set by it, open). To estimate first: the optimal brine
 flow with a pump efficiency falling at low hydraulic power (small circulators ≈ 10–25 %
 wire-to-water at a few W; at the inverter's 0.4 × design flow η = 0.3 is optimistic).
 
@@ -1908,3 +1909,56 @@ options now go as one positional NamedTuple (`opts`, default `NO_VALVE`): 1.7 s.
   pump energy 44 against 54 kWh. The lower grid end 0.3 still binds above 0 °C (as in 12b).
 - Caveats: steady state (no hunting, valve stability at small openings not modelled: the EKD's
   10 % lower bound is respected, opening ≥ 0.18); the TXV characteristic and bulb as in 6b.
+
+## `feature/refrigerant-charge` (7, 2026-12-10)
+User decisions: charge as post-processing first (charge as an input, setting the subcooling of a
+critically charged unit, a later step if it matters); Rouhani–Axelsson void fraction with
+homogeneous and Zivi as options (the spread = model uncertainty); count the plate channels and ports,
+the lines, the compressor shell and the oil; report against IEC 60335-2-40; compare the machines.
+
+Library (`src/charge.jl`): `VoidFraction` (`void_fraction(model, x, ρl, ρv, G, σ)`), `twophase_density`
+(zone mean, quality linear along the zone: 8-point Gauss–Legendre, closed form for homogeneous, whose
+quadrature missed by 1 % from x = 0), `channel_volume` (`(np − 1)/2 b W L`, the channels of the
+pressure drop), `PlatePorts` (d 20 mm through the stack, pitch b + 0.4 mm), `Piping` (3/8″ liquid
+1 m + 0.05 L drier, 3/8″ two-phase 0.3 m, 5/8″ suction 1 m, 1/2″ discharge 0.7 m), `CompressorCharge`
+(shell 2.5 L at the suction state, low-side scroll) with `OilCharge` (1 L POE, 10 wt % R290);
+`refrigerant_charge(S, u; …)` by part; `charge_limits(; LFL)` (m1 = 4 m³ LFL 152 g, m2 = 26 m³ LFL
+988 g, m3 130 m³ LFL for R290) and `min_room_area(m; LFL, h0)` from `m_max = 2.5 LFL^(5/4) h0 √A`
+(Annex GG up to edition 6, EN 378-1; edition 7's alternatives, enhanced tightness and ventilation, not
+modelled; thresholds from the standard's definitions, not checked against the edition 7 text).
+Data: R290 in POE VG68 ≈ 10 wt % sampled in running scroll compressors, 11 % in a rotary study,
+5–60 % over the literature; Copeland's R290 scrolls use POE; no oil charge found for the ZB*KCU
+(nameplate): 1 L, small-scroll typical. Lines, shell volume, port diameter: assumptions.
+Tests (in the closed-cycle testset, its solution reused): void-fraction limits and ordering, the
+drift term vanishing at high G, zone means against a midpoint rule, the inventory's sum, bounds of
+the condensation zone, oil and liquid line, the thresholds and the room formula; `@inferred`.
+
+`examples/charge.jl` (`charge_study`, `charge_sensitivity`), each machine at its closed-cycle
+optimum (COP1), R290 [g], Rouhani–Axelsson / Zivi / homogeneous:
+| machine | refrigerant side evap + cond [L] | Tb 8 °C | Tb 0 °C | Tb −5 °C | COP1* 8 / 0 / −5 |
+|---|---|---|---|---|---|
+| study plates, pinch-only | 1.53 + 1.91 | 671 / 448 / 356 | 676 / 423 / 337 | 680 / 412 / 329 | 4.714 / 3.969 / 3.626 |
+| Longo, pinch-only | 1.38 + 1.92 | 728 / 451 / 368 | 732 / 428 / 350 | 735 / 418 / 343 | 4.730 / 4.000 / 3.663 |
+| Longo, compact (default) | 0.52 + 0.93 | 385 / 309 / 271 | 383 / 295 / 260 | 383 / 289 / 255 | 4.226 / 3.687 / 3.413 |
+- Compact machine, Rouhani–Axelsson, Tb 0 °C: condenser 175 g (46 %; condensation zone 154 g,
+  liquid port 16 g), oil 107 g (28 %), lines 51 g (liquid 46 g), evaporator 32 g, shell 19 g. The
+  condenser and the oil hold three quarters.
+- The pinch-only machines carry 1.75–1.9 × the charge of the compact one (evaporator 4 ×, condenser
+  2.1–2.4 ×) for +8–12 % COP1 (Tb 8 °C: +11.5 %, −5 °C: +6–7 %).
+- The void model dominates the uncertainty: Rouhani–Axelsson gives 1.3–1.5 × Zivi and 1.4–2.1 ×
+  homogeneous; its drift term is large at plate-channel mass fluxes (G ≈ 9.5 evaporator, 5.3 condenser kg/(m² s) at Tb 0 °C), at the
+  low end of its validation; no plate-specific void data used.
+- Limits: all machines are above m1 (152 g) and below m2 (988 g). An unventilated room for a
+  floor-standing unit (h0 0.6 m) needs ≈ 230 m² (compact) to 850 m² (Longo pinch): indoor units in
+  this range need the standard's other measures (enclosure ventilation, enhanced tightness; edition 7)
+  or an outdoor placement; below m1 only with a much smaller condenser and less oil (the oil alone,
+  107 g, is 70 % of m1).
+- Sensitivity (compact, Tb 0 °C, 0.5 × design brine flow, Rouhani–Axelsson): speed 1.0 / 0.6 / 0.3:
+  384 / 415 / 459 g (condenser 176 / 194 / 223 g): the needed charge rises at part load, the lower
+  mass flux raising the drift term (G ≈ 2–3 kg/(m² s) at 0.3, outside the model's data). A unit charged
+  at the nominal point runs short at part load: a reason to make the charge an input. Subcooling 2 K:
+  +10 g. Oil 5 / 10 / 15 wt %: 328 / 384 / 447 g.
+- Compile and run: 75 s for the three machines (study included), 17 s for the sensitivity. Two
+  inference hangs on the way, both in the example: a loop over `pairs(MACHINES)` (abstract machine;
+  a `map` over the NamedTuple unrolls it), and a `map` of closures returning nested NamedTuples or
+  `nothing` (one function per point with flat results).

@@ -57,6 +57,11 @@ include("components/evaporator.jl")
 include("components/condenser.jl")
 include("components/valve.jl")
 include("components/heatpump.jl")
+include("charge.jl")
+
+# from "charge.jl"
+export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, void_fraction, twophase_density, channel_volume
+export PlatePorts, RefrigerantLine, Piping, OilCharge, CompressorCharge, refrigerant_charge, charge_limits, min_room_area
 
 # from "solutiontypes.jl"
 export HeatExchangerSolution, BoreholeSolution, EvaporatorSolution, EvaporatorBoreholeSolution
