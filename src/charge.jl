@@ -138,63 +138,20 @@ Base.@kwdef struct CompressorCharge{T <: Real}
 end
 
 """
-    refrigerant_charge(S, u; void = RouhaniAxelsson(), ports = PlatePorts(), piping = Piping(),
-                       compressor = CompressorCharge()) -> NamedTuple
+    ChargeModel(; void = RouhaniAxelsson(), ports = PlatePorts(), scale = 0.1)
 
-Refrigerant mass [kg] of a solved closed cycle `S` ([`heatpump_cycle`](@ref)) at `u`, by part:
-- `evaporator`: `twophase` (quality from the inlet to 1), `superheat` (vapour at the mean of the dew
-  point and the outlet), `ports` (inlet two-phase at the inlet quality, outlet vapour), `volume`;
-- `condenser`: `desuperheat` (vapour at the mean of discharge and dew densities), `condensation`
-  (quality 1 → 0), `subcooling` (liquid), `ports` (inlet vapour, outlet liquid), `volume`;
-- `lines`: `liquid` (with `V_extra`), `twophase`, `suction`, `discharge`;
-- `compressor`: `shell` (gas at the suction state), `oil` (dissolved);
-- `total`.
-Zone lengths from the solution (area fractions, uniform channels); two-phase densities from
-[`twophase_density`](@ref) with `void` at the channel (or line) mass flux. Post-processing only.
+How a component computes the refrigerant mass it holds when the charge is an input
+([`ChargeBalance`](@ref)): void fraction, plate ports, and the mass scale [kg] of its charge
+residual.
 """
-function refrigerant_charge(S, u; void::VoidFraction = RouhaniAxelsson(), ports::PlatePorts = PlatePorts(),
-                            piping::Piping = Piping(), compressor::CompressorCharge = CompressorCharge())
-    (; evaporator, condenser) = S.components
-    r = evaporator.refrigerant
-    ph = physical(S, u)
-    n = ph.nodes
-    m, pe, pc = n.m, n.p_suc, n.pc
-    # evaporator: inlet quality from the liquid enthalpy, superheat zone vapour
-    ephx = evaporator.plateheatexchanger
-    hl_e, hv_e = h_bubble(r, pe), h_dew(r, pe)
-    x_in = (n.h_liq - hl_e) / (hv_e - hl_e)
-    xs = ph.evaporator.xs
-    Ve, Vpe = channel_volume(ephx), port_volume(ports, ephx)
-    ρv_e = ρ_dew(r, pe)
-    ρ_suc = ρ_pT(r, pe, n.T_suc; phase = :vapor)
-    ρ_in = twophase_density(void, r, pe, x_in, x_in, channel_mass_flux(ephx, m))
-    ev = (twophase = xs * Ve * twophase_density(void, r, pe, x_in, one(x_in), channel_mass_flux(ephx, m)),
-          superheat = (1 - xs) * Ve * (ρv_e + ρ_suc) / 2,
-          ports = Vpe * (ρ_in + ρ_suc))
-    # condenser: desuperheating, condensation, subcooling (area fractions xd, (1 − xd)(1 − ysub), (1 − xd) ysub)
-    cphx = condenser.plateheatexchanger
-    Vc, Vpc = channel_volume(cphx), port_volume(ports, cphx)
-    xd = ph.condenser.xd
-    ysub = _ysub(ph.condenser)
-    Tdis = vapour_T_ph(r, pc, n.h_dis)
-    ρ_dis = ρ_pT(r, pc, Tdis; phase = :vapor)
-    ρl_c = ρ_bubble(r, pc)
-    cd = (desuperheat = xd * Vc * (ρ_dis + ρ_dew(r, pc)) / 2,
-          condensation = (1 - xd) * (1 - ysub) * Vc * twophase_density(void, r, pc, one(xd), zero(xd), channel_mass_flux(cphx, m)),
-          subcooling = (1 - xd) * ysub * Vc * ρl_c,
-          ports = Vpc * (ρ_dis + ρl_c))
-    # lines
-    tp = piping.twophase
-    ln = (liquid = (line_volume(piping.liquid) + piping.V_extra) * ρl_c,
-          twophase = line_volume(tp) * twophase_density(void, r, pe, x_in, x_in, line_mass_flux(tp, m)),
-          suction = line_volume(piping.suction) * ρ_suc,
-          discharge = line_volume(piping.discharge) * ρ_dis)
-    cp = (shell = compressor.V_shell * ρ_suc, oil = dissolved_mass(compressor.oil))
-    total = sum(ev) + sum(cd) + sum(ln) + sum(cp)
-    return (evaporator = (ev..., volume = Ve + 2Vpe), condenser = (cd..., volume = Vc + 2Vpc), lines = ln, compressor = cp,
-            total = total)
+Base.@kwdef struct ChargeModel{V <: VoidFraction, T <: Real}
+    void::V = RouhaniAxelsson()
+    ports::PlatePorts{T} = PlatePorts()
+    scale::T = 0.1
 end
-_ysub(x) = haskey(x, :ysub) ? x.ysub : zero(x.xd)
+
+# smooth positive part, (y + √(y² + ε²))/2: ≥ 0, ≈ max(y, 0) away from |y| ≲ ε; sp(y) − sp(−y) = y
+_smoothplus(y, ε) = (y + sqrt(y^2 + ε^2)) / 2
 
 """
     charge_limits(; LFL = 0.038) -> NamedTuple

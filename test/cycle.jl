@@ -88,7 +88,7 @@
     # condensation zone between all vapour and all liquid; no subcooling zone without ΔTsub
     Vcond = (1 - x.condenser.xd) * channel_volume(cond.plateheatexchanger)
     @test Vcond * ρ_dew(r, pcd) < cR.condenser.condensation < Vcond * ρ_bubble(r, pcd) && cR.condenser.subcooling == 0
-    @test cR.compressor.oil ≈ 0.96 * 0.1 / 0.9 && cR.lines.liquid ≈ (π / 4 * 0.0079^2 + 5e-5) * ρ_bubble(r, pcd)
+    @test cR.compressor.oil ≈ 0.96 * 0.1 / 0.9 && isapprox(cR.lines.liquid, (π / 4 * 0.0079^2 + 5e-5) * ρ_bubble(r, pcd); rtol = 2e-3)   # quality smoothed at 0
     # IEC 60335-2-40 thresholds (R290) and the room-area formula, inverted
     @test charge_limits().m1 ≈ 0.152 && charge_limits().m2 ≈ 0.988
     @test 2.5 * 0.038^(5/4) * 0.6 * sqrt(min_room_area(0.3)) ≈ 0.3
@@ -169,4 +169,36 @@ end
                 for f in 0.05:0.031:0.35, g in 0.01:0.013:0.2) == 0
     @test cp.Tr[end] ≈ T_bubble(r, n.pc) - 3.0 atol = 1e-8
     @test all(cp.Tr .> cp.Tw) && all(diff(cp.Tw) .< 1e-9)
+
+    # charge as an input (7b): charged to this point's 3 K subcooling, the cycle returns it
+    M3 = refrigerant_charge(S, u).total
+    condc = Condenser(refrigerant = r, secondaryfluid = water, plateheatexchanger = cond.plateheatexchanger, Vs = cd.Vs, Qscale = 7641.0)
+    Sc(M) = heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15, Tw_in = 303.15,
+                           charge = ChargeBalance(refrigerant = r, M = M))
+    S3 = @inferred Sc(M3)
+    @test length(S3) == length(S) - 3 + 3                # Qs, ysub, Tw_s explicit; y, M_e, M_c
+    solve_c(Sx) = newton_solve((du, v) -> OptimalGshpFlow.residual!(du, v, Sx),
+                               heatpump_guess(Sx; Te = 273.15, Tc = 313.15, T_cold = 275., T_warm = 278., Tw_out = 308.15); tol = 1e-11)[1]
+    u3 = solve_c(S3)
+    x3 = physical(S3, u3); n3 = x3.nodes
+    z3 = condenser_zones(S3.components.condenser, x3.condenser, port_values(S3, u3, :condenser))
+    @test n3.h_liq ≈ n.h_liq rtol = 1e-5          # h_b − cp_l y, y ≈ 3 K (subcooling zone with Cw at the estimated mean: 1e-4 K)
+    @test T_bubble(r, n3.pc) - z3.T_out ≈ 3.0 atol = 1e-3                    # ΔTsub = sp(y) = y + ε²/(4y) + …
+    @test isapprox(z3.ysub, xc.ysub; rtol = 1e-3) && isapprox(n3.pc, n.pc; rtol = 1e-6) && z3.x_out < 1e-4
+    @test refrigerant_charge(S3, u3).total ≈ M3 rtol = 1e-10                 # the balance closed by the inventory
+    @test n3.M_e ≈ sum(refrigerant_charge(S3, u3).evaporator) - refrigerant_charge(S3, u3).evaporator.volume rtol = 1e-10
+    @test isempty(validity_issues(S3, u3))
+    # more charge: more subcooling, liquid backing up into the condenser; less: flash gas at the outlet
+    zc(Sx, v) = condenser_zones(Sx.components.condenser, physical(Sx, v).condenser, port_values(Sx, v, :condenser))
+    Sp, Sm = Sc(M3 + 0.03), Sc(M3 - 0.03)
+    zp, zm = zc(Sp, solve_c(Sp)), zc(Sm, solve_c(Sm))
+    @test zp.Tb - zp.T_out > 4 && zp.ysub > z3.ysub
+    @test zm.x_out > 1e-3 && zm.ysub < 1e-3 && zm.Tb - zm.T_out < 0.01
+    # with an electronic valve as well: superheat and subcooling both unknowns (construction only)
+    Sv = @inferred heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15,
+                                  Tw_in = 303.15, valve = ExpansionValve(refrigerant = r, model = ElectronicValve()),
+                                  charge = ChargeBalance(refrigerant = r, M = M3))
+    @test length(Sv) == length(S3) + 2 && keys(Sv.components)[end] === :charge
+    @test ntu_counterflow(effectiveness_counterflow(0.7, 0.0, 3.0), 3.0) ≈ 0.7 rtol = 1e-12
+    @test ntu_counterflow(effectiveness_counterflow(0.7, 0.0, 1.0), 1.0) ≈ 0.7 rtol = 1e-6
 end

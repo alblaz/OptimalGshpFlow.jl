@@ -51,17 +51,19 @@ include("pressuredrop.jl")
 include("refrigerant_pressuredrop.jl")
 include("condensation.jl")
 include("ground.jl")
+include("charge.jl")             # void fractions, ChargeModel: before the components
 include("components/core.jl")
 include("components/cycle.jl")      # before evaporator.jl: CyclePorts
 include("components/evaporator.jl")
 include("components/condenser.jl")
 include("components/valve.jl")
+include("components/charge.jl")
 include("components/heatpump.jl")
-include("charge.jl")
 
 # from "charge.jl"
 export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, void_fraction, twophase_density, channel_volume
 export PlatePorts, RefrigerantLine, Piping, OilCharge, CompressorCharge, refrigerant_charge, charge_limits, min_room_area
+export ChargeModel, ChargeBalance, held_charge, with_charge, ntu_counterflow
 
 # from "solutiontypes.jl"
 export HeatExchangerSolution, BoreholeSolution, EvaporatorSolution, EvaporatorBoreholeSolution

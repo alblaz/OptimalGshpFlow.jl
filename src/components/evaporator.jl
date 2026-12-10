@@ -108,7 +108,7 @@ Guess: `guess(evap; Te, Qe, Qsup, Ts_m, ϵsup = 0.5, xs = 0.5)`.
 struct Evaporator{R <: AbstractRefrigerant, F <: PropertyFormulation, P <: PlateHeatExchanger, T <: Real,
                   X <: VariableTransform, S <: SecondaryFluid, D <: Union{Nothing, TwoPhaseFriction},
                   H <: Union{Nothing, T}, K <: Union{Nothing, CyclePorts{T}}, M <: MassFlowMode,
-                  W <: PlateHeatTransfer, SH <: SuperheatMode} <: AbstractComponent
+                  W <: PlateHeatTransfer, SH <: SuperheatMode, CH <: Union{Nothing, ChargeModel}} <: AbstractComponent
     refrigerant::R
     secondaryfluid::S
     plateheatexchanger::P
@@ -125,6 +125,7 @@ struct Evaporator{R <: AbstractRefrigerant, F <: PropertyFormulation, P <: Plate
     mass_flow::M            # ImposedMassFlow (ρ_sup Vref) or PortMassFlow (closed cycle, from the compressor)
     secondary_htc::W        # heat-transfer correlation of the secondary fluid (brine) side
     superheat::SH           # FixedSuperheat (ΔTsup) or ValveSuperheat (an unknown, set by an expansion valve)
+    charge::CH              # nothing, or a ChargeModel: the held refrigerant mass as a port `M` (charge as an input)
 end
 
 
@@ -148,7 +149,7 @@ function Evaporator(; refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, 
     x1 = _first_transform(formulation, refrigerant, Te_min)
     hei, cp = hei === nothing ? (nothing, CyclePorts(refrigerant)) : (convert(typeof(Vs), hei), nothing)
     return Evaporator(refrigerant, secondaryfluid, plateheatexchanger, hei, Vs, Vref, ΔTsup, formulation, Qscale,
-                      Te_min, x1, refrigerant_pressure_drop, cp, ImposedMassFlow(), secondary_htc, FixedSuperheat())
+                      Te_min, x1, refrigerant_pressure_drop, cp, ImposedMassFlow(), secondary_htc, FixedSuperheat(), nothing)
 end
 
 # the same evaporator with another mass-flow mode (closed cycle only: the mass flow is a port)
@@ -156,7 +157,7 @@ function with_mass_flow(c::Evaporator, mode::MassFlowMode)
     c.cycleports === nothing && mode isa PortMassFlow &&
         throw(ArgumentError("Evaporator: `PortMassFlow` needs a closed-cycle evaporator (`hei = nothing`)"))
     return Evaporator(c.refrigerant, c.secondaryfluid, c.plateheatexchanger, c.hei, c.Vs, c.Vref, c.ΔTsup, c.formulation,
-                      c.Qscale, c.Te_min, c.x1transform, c.pressure_drop, c.cycleports, mode, c.secondary_htc, c.superheat)
+                      c.Qscale, c.Te_min, c.x1transform, c.pressure_drop, c.cycleports, mode, c.secondary_htc, c.superheat, c.charge)
 end
 
 # the same evaporator with another superheat mode (closed cycle only: a valve sets the superheat)
@@ -164,7 +165,16 @@ function with_superheat(c::Evaporator, mode::SuperheatMode)
     c.cycleports === nothing && mode isa ValveSuperheat &&
         throw(ArgumentError("Evaporator: `ValveSuperheat` needs a closed-cycle evaporator (`hei = nothing`)"))
     return Evaporator(c.refrigerant, c.secondaryfluid, c.plateheatexchanger, c.hei, c.Vs, c.Vref, c.ΔTsup, c.formulation,
-                      c.Qscale, c.Te_min, c.x1transform, c.pressure_drop, c.cycleports, c.mass_flow, c.secondary_htc, mode)
+                      c.Qscale, c.Te_min, c.x1transform, c.pressure_drop, c.cycleports, c.mass_flow, c.secondary_htc, mode, c.charge)
+end
+
+# the same evaporator holding its refrigerant mass as a port (closed cycle, charge as an input)
+function with_charge(c::Evaporator, model::Union{Nothing, ChargeModel})
+    c.cycleports === nothing && model !== nothing &&
+        throw(ArgumentError("Evaporator: a charge model needs a closed-cycle evaporator (`hei = nothing`)"))
+    return Evaporator(c.refrigerant, c.secondaryfluid, c.plateheatexchanger, c.hei, c.Vs, c.Vref, c.ΔTsup, c.formulation,
+                      c.Qscale, c.Te_min, c.x1transform, c.pressure_drop, c.cycleports, c.mass_flow, c.secondary_htc,
+                      c.superheat, model)
 end
 
 # superheat at the outlet: the parameter, or the unknown of a valve-controlled evaporator
@@ -209,13 +219,17 @@ end
 
 # a closed-cycle evaporator (cycleports, hei = nothing): inlet enthalpy and outlet state as ports
 # (dispatch on the field: a method on Evaporator{…, Nothing} is not taken as more specific)
-ports(c::Evaporator) = _evaporator_ports(c.cycleports)
+ports(c::Evaporator) = merge(_evaporator_ports(c.cycleports), _charge_port(c.charge))
+_charge_port(::Nothing) = (;)
+_charge_port(::ChargeModel) = (M = Free(),)
+_charge_scales(::Nothing) = ()
+_charge_scales(m::ChargeModel) = (m.scale,)
 _evaporator_ports(::Nothing) = (Ts_in = Free(), Ts_out = Free())
 _evaporator_ports(cp::CyclePorts) = (Ts_in = Free(), Ts_out = Free(), hei = cp.h, p_suc = cp.p, T_suc = Free(), m = cp.m)
 
 function residual_scales(c::Evaporator)
     Q = c.Qscale
-    return (Q, Q, Q, Q, Q, Q, 1.0, map(_ -> 1.0, _extra_names(c.formulation))..., _cycle_scales(c)...)
+    return (Q, Q, Q, Q, Q, Q, 1.0, map(_ -> 1.0, _extra_names(c.formulation))..., _cycle_scales(c)..., _charge_scales(c.charge)...)
 end
 _cycle_scales(c::Evaporator) = _cycle_scales(c.cycleports, c)
 _cycle_scales(::Nothing, c) = ()
@@ -230,8 +244,12 @@ function residuals!(r, c::Evaporator, x, p)
     rs = refrigerant_state!(view(r, 8:7+length(vols)), F, c.refrigerant, x[1], vols, ΔTsup)
     _evaporator_balances!(r, c, x, p.Ts_in, p.Ts_out, rs, _hei(c, p), _mass_flow(c, p, rs.ρsup), ΔTsup)
     _cycle_residuals!(r, 7 + length(vols), c.cycleports, c, p, rs, ΔTsup)
+    _charge_residual!(r, c.charge, c, x, p)
     return nothing
 end
+# the held mass (the last residual): defined with the inventory (components/charge.jl)
+_charge_residual!(r, ::Nothing, c, x, p) = nothing
+_charge_residual!(r, model::ChargeModel, c::Evaporator, x, p) = (r[end] = p.M - held_charge(c, x, p, model); nothing)
 
 _cycle_residuals!(r, n, ::Nothing, c, p, rs, ΔTsup) = nothing
 function _cycle_residuals!(r, n, ::CyclePorts, c, p, rs, ΔTsup)
