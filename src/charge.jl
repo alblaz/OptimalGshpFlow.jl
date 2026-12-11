@@ -67,7 +67,7 @@ end
 FallingFilm(; upflow::VoidFraction = RouhaniAxelsson()) = FallingFilm(upflow)
 
 """
-    BhagwatGhajar()
+    BhagwatGhajar(; Re_t = 1000)
 
 Bhagwat & Ghajar (2014, Int. J. Multiphase Flow 59, 186–205) drift-flux void fraction, see
 [`VoidFraction`](@ref): `α = U_sg/(C_o U_m + U_gm)` (their Eq. 1), the distribution parameter `C_o`
@@ -79,8 +79,16 @@ the drift holds the vapour back); `Dh = flow.Dh`; `C₁` (Eq. 11) 0.4 for a flat
 gap `flow.b` given: rectangular) and 0.2 for a pipe. Implicit in `α` (both `C_o` and `U_gm` depend
 on it): bracketed on [0, 1], then Newton steps (exact derivatives for AD). At `x = 1` the model
 gives `α = 1/C_o < 1` below `Re_tp ≈ 2×10⁴` (their Section 4.3).
+
+`Re_t`: the Reynolds number of the laminar–turbulent blend of `C_o` (1000 in the paper: `C_o → 2`,
+a parabolic pipe profile, well below it). Chevron channels mix from Re ≈ 100–400 (single phase,
+Focke and Martin), where no parabolic profile develops; `BhagwatGhajar(Re_t = 200)` is a plate
+variant (our assumption, a cross-check, not a published model).
 """
-struct BhagwatGhajar <: VoidFraction end
+struct BhagwatGhajar <: VoidFraction
+    Re_t::Float64
+end
+BhagwatGhajar(; Re_t = 1000.0) = BhagwatGhajar(Re_t)
 
 "Flow context of upward flow without channel geometry (the default of the six-argument forms)."
 const UPFLOW = (dir = 1, b = NaN, ϕ = NaN, Dh = NaN)
@@ -131,7 +139,7 @@ function void_fraction(m::FallingFilm, x, sat::Tuple, G, flow)
     return max(1 - 2flow.ϕ * δ / flow.b, void_fraction(Homogeneous(), x, sat, G, flow))
 end
 
-function void_fraction(::BhagwatGhajar, x, sat::Tuple, G, flow)
+function void_fraction(m::BhagwatGhajar, x, sat::Tuple, G, flow)
     ρl, ρv, σ, μl = sat
     (x ≤ 0 || G ≤ 0) && return zero(x * ρl * G)
     g, Dh = 9.81, flow.Dh
@@ -152,8 +160,8 @@ function void_fraction(::BhagwatGhajar, x, sat::Tuple, G, flow)
     C3 = La < 0.025 ? (La / 0.025)^0.9 : one(La)                      # Eq. 18
     C4 = low_down && sθ < 0 ? -1 : 1                                   # Eqs. 19, 20
     U0 = (0.35sθ + 0.45cθ) * sqrt(g * Dh * (ρl - ρv) / ρl) * C2 * C3 * C4   # Eq. 16 without (1 − α)^0.5
-    A = (2 - r^2) / (1 + (Re / 1000)^2)
-    w = 1 / (1 + (1000 / Re)^2)
+    A = (2 - r^2) / (1 + (Re / m.Re_t)^2)
+    w = 1 / (1 + (m.Re_t / Re)^2)
     lq = log((1 + r^2 * cθ) / (1 + cθ)) / 5                           # ln of [√(…)]^(2/5)
     # Eq. 1 as h(α) = α (C_o(α) U_m + U_gm(α)) − U_sg = 0; h(0) < 0 ≤ h(1) (C_o(1) ≥ 1 ≥ β)
     h(α) = α * ((A + (exp((1 - α) * lq) + Co1) * w) * Um + U0 * sqrt(1 - α)) - Usg

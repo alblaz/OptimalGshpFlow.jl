@@ -123,7 +123,8 @@ design charge per void model (`charge_voids`); the demand of the saturated case 
 """
 # the void models of the season (7d): the upward drift model of 7b, the drift with the flow direction
 # (down-flow condenser), the falling film (gravity, never below homogeneous), homogeneous, Bhagwat–Ghajar
-charge_voids() = Pair{String, Any}["Bhagwat–Ghajar" => BhagwatGhajar(), "RA, upward (7b)" => RouhaniAxelsson(), "RA, flow direction" => RouhaniAxelsson(directional = true),
+charge_voids() = Pair{String, Any}["Bhagwat–Ghajar" => BhagwatGhajar(), "BG, plate Re_t 200" => BhagwatGhajar(Re_t = 200),
+                                   "RA, upward (7b)" => RouhaniAxelsson(), "RA, flow direction" => RouhaniAxelsson(directional = true),
                                    "falling film + RA up" => FallingFilm(), "homogeneous" => Homogeneous()]
 
 function charge_part_load(r; log = devnull, bins = read_bins(), modes = (:inverter, :onoff), voids = charge_voids())

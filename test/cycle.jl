@@ -105,6 +105,7 @@
     # keeps both below homogeneous at G = 5
     @test void_fraction(BG, 0.0, sat, 5.0, upB) == 0 && 0 < αu < αd < αh
     @test void_fraction(BG, 0.4, (500.0, 500.0, σ, μl), 5.0, downB) ≈ 0.4 rtol = 1e-10
+    @test void_fraction(BhagwatGhajar(Re_t = 200), 0.4, sat, 5.0, upB) > αu     # plate variant: turbulent C_o earlier
     @test isapprox(void_fraction(BG, 0.4, sat, 1e4, downB), void_fraction(BG, 0.4, sat, 1e4, upB); rtol = 0.01)   # no drift at high G
     fd = (void_fraction(BG, 0.4, sat, 5.0 + 1e-5, downB) - void_fraction(BG, 0.4, sat, 5.0 - 1e-5, downB)) / 2e-5
     @test isapprox(dderivative(G -> void_fraction(BG, 0.4, sat, G, downB), 5.0), fd; rtol = 1e-5)
