@@ -28,6 +28,28 @@
     else
         @info "private data: no valve checks in $(data_dir()), skipped"
     end
+    # private compressor fits against their manufacturer points (checks/compressor_points.toml)
+    cchecks = joinpath(data_dir(), "checks", "compressor_points.toml")
+    if isfile(cchecks)
+        r = SPL_R290
+        for (name, c) in OptimalGshpFlow.TOML.parsefile(cchecks)
+            has_data(:compressor, name) || continue
+            sc = load_data(:compressor, name)
+            a1, a2, a3 = c["atol"]
+            for (tc, te, ηK, ηS, td) in c["points"]
+                pe, pc = OptimalGshpFlow._p_dew(r, 273.15 + te), OptimalGshpFlow._p_dew(r, 273.15 + tc)
+                Tsu = 273.15 + te + c["superheat"]
+                m = compressor_mass_flow(sc, r, pe, Tsu, 0.0, pc)
+                st = compressor_state(sc, r, pe, Tsu, 0.0, pc, m)
+                Δh_is = vapour_h_ps(r, pc, s_pT(r, pe, Tsu; phase = :vapor)) - st.h_in
+                @test isapprox(m * Δh_is / st.W, ηK; atol = a1)
+                @test isapprox(m / (ρ_pT(r, pe, Tsu; phase = :vapor) * sc.Vs), ηS; atol = a2)
+                @test isapprox(vapour_T_ph(r, pc, st.h_out), 273.15 + td; atol = a3)
+            end
+        end
+    else
+        @info "private data: no compressor checks in $(data_dir()), skipped"
+    end
     # every circulator of the private data: its catalog points reproduced
     names = data_names(:circulator)
     isempty(names) && @info "private data: no circulators in $(data_dir()), their tests skipped"
