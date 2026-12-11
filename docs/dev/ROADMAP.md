@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/generic-valves).
+Last updated: 2026-12-11 (feature/generic-scroll).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -81,7 +81,8 @@ unconstrained solvers can be used.
 | 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | merged (#97) |
 | D1 | `docs/data-sources` | data policy and the README's data-sources section | merged (#98) |
 | D2 | `feature/private-data` | private data (`data_dir`, `data_names`, `has_data`, `load_data`), `GenericCirculator` (EU Ecodesign EEI), catalog curves out of the repository, `examples/Project.toml`; next: valves (D3), compressor (D4) | merged (#99) |
-| D3 | `feature/generic-valves` | generic expansion valves sized for a duty (`ElectronicValve(r, Q, Te, Tc)`, `ThermostaticValve(r, Q, Te, Tc)`), no manufacturer defaults; product fits as private data | PR |
+| D3 | `feature/generic-valves` | generic expansion valves sized for a duty (`ElectronicValve(r, Q, Te, Tc)`, `ThermostaticValve(r, Q, Te, Tc)`), no manufacturer defaults; product fits as private data | merged (#100) |
+| D4 | `feature/generic-scroll` | generic scroll compressor (Cuevas et al. 2010 parameters), `with_displacement`; the manufacturer fit as private data; examples' `scroll_model(r; base)`, `part_load_season(…; scroll)` | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -2176,3 +2177,25 @@ Results, generic against the private fits (which reproduce 6b and 6c exactly):
   (−2.59 / −1.17 %), heat-pump settings +0.05 / −0.07 %, thermostatic −0.50 / −0.88 % (−0.45 / −0.86 %):
   the conclusions of 6b and 6c hold with generic valves (the thermostatic valve's lower superheat at
   part load comes from the bulb physics, not from the fitted constants).
+
+## `feature/generic-scroll` (D4, 2026-12-11)
+User decision: the generic scroll compressor from the parameters identified by Cuevas et al.
+(2010, Appl. Therm. Eng. 30, 605–615) for a hermetic R134a scroll of 28.8 m³/h: built-in volume
+ratio 2.609, proportional loss 0.347, constant loss 223 W (scaled with the displacement:
+`with_displacement`); leakage from their volumetric efficiency, linear from ≈ 1 at a pressure ratio
+of 1.3 to 0.83 at 9.7 (`c_leak = 0.17/8.7`, `n_leak = 1`); `ξ = 0.07` assumed. Alternatives considered:
+Dardenne et al. (2015; R410A vapour-injection scroll of 5.3 m³/h: volume ratio 3.34, losses 0.0596 and
+386 W) is 4–12 % less efficient than the manufacturer fit at our size; an interpolation between the
+two would not be a published set.
+At 5.8 m³/h, R290, against the manufacturer fit (private data): overall efficiency 0.69–0.71
+against 0.65–0.68 in the heat-pump range (0.66 against 0.58 at a pressure ratio of 2), volumetric
+efficiency within 0.006. Season (Stockholm bins, perfect superheat control, saturated liquid, η 0.3
+pumps): inverter SCOP 5.984 against 5.430 (+10.2 %), on/off 4.769 against 4.501 (+6.0 %); inverter over
+on/off +25 % against +21 %: the constant (torque) loss, scaled down to a small size (≈ 45 W against
+≈ 120–130 W), weighs least at low speed. Absolute COPs with the generic compressor are optimistic;
+comparisons at the same compressor hold (valves, pumps, charge, optimal flow). The manufacturer fit:
+private `compressors.toml` (with its Vs), its points checked by test/private_data.jl where present.
+Examples: `scroll_model(r; base = SCROLL_BASE)` resizes any scroll to the machine,
+`part_load_season(…; scroll)` (on/off without, inverter with the drive efficiency: `with_drive`).
+Tests: the generic scroll (Cuevas' volumetric efficiency, `with_displacement`, a plausible overall
+efficiency); the private fit's three manufacturer points only where present.

@@ -136,13 +136,13 @@ Design heat output `Qd` (nominal speed, design day; computed when `nothing`, els
 perfect-control machine's, so that cases share the demand) and, for each mode, the operation in
 every bin. `valve`, `ignore`: as in `cycle_system` and `optimum`; `charge`: the refrigerant mass [kg]
 as an input (`cycle_system`, void model `void`), else the outlet subcooled by `ΔTsub` (default 0:
-saturated liquid).
+saturated liquid). `scroll`: the compressor's parameters (`scroll_model`'s `base`).
 """
 function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc = HeatingCurve(), season = SeasonHeatingCurve(),
                           valve = nothing, ignore = (), Qd = nothing, charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(),
-                          pump = BRINE_PUMP, flows = PART_FLOWS, log = devnull)
-    sc = ScrollCompressor(; Vs = scroll_model(r).Vs, η_drive = DRIVE_EFFICIENCY)
-    sc_fixed = ScrollCompressor(; Vs = sc.Vs)
+                          pump = BRINE_PUMP, flows = PART_FLOWS, scroll = SCROLL_BASE, log = devnull)
+    sc_fixed = scroll_model(r; base = scroll)          # on/off: no frequency converter
+    sc = with_drive(sc_fixed, DRIVE_EFFICIENCY)
     Tb_d, Tw_d = season.Tb_cold, hc(hc.TOut_nominal).TRet
     d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing, (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump))
     Qd === nothing && (Qd = d.Q1)

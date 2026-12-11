@@ -104,7 +104,7 @@ end
 ConstantEfficiency(ηis; ξ = 0.07) = ConstantEfficiency(promote(float(ηis), float(ξ))...)
 
 """
-    ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069,
+    ScrollCompressor(; Vs, rv = 2.609, α = 0.347, W0 = 223.0 * Vs / CUEVAS_VS, c_leak = 0.17 / 8.7, n_leak = 1.0, ξ = 0.07,
                      speed = 1.0, η_drive = 1.0)
 
 Semi-empirical scroll compressor (after Winandy et al. 2002, Lemort et al. 2009), displacement
@@ -120,10 +120,17 @@ Semi-empirical scroll compressor (after Winandy et al. 2002, Lemort et al. 2009)
 - mass flow `m = ρ_su Vs speed η_vol`, `η_vol = 1 − c_leak (pc/p_su − 1)^n_leak / speed` (leakage
   through a fixed area, independent of the speed: a larger share at low speed).
 
-Defaults: fit to the R290 hermetic scroll Copeland ZB12KCU-TFMN (5.8 m³/h; manufacturer data
-tabulated by Byström (KTH bachelor thesis 2018, supervisor Claesson; from Emerson Select 8), condensing 30–60 °C, evaporating −25…10 °C, 10 K superheat):
-rms 0.005 in the overall efficiency, 0.011 in η_vol (≤ 0.014 for evaporation ≥ −15 °C), 0.34 K in
-the discharge temperature. `W0` scales with the displacement. Any refrigerant: the built-in-volume
+Defaults (generic): the parameters identified by Cuevas et al. (2010, Appl. Therm. Eng. 30,
+605–615) for a hermetic R134a scroll of 28.8 m³/h: built-in volume ratio 2.609, proportional loss
+0.347, constant loss 223 W (`W0` scaled with the displacement, [`with_displacement`](@ref)); leakage
+from their volumetric efficiency, linear in the pressure ratio from ≈ 1 at 1.3 to 0.83 at 9.7
+(`c_leak = 0.17/8.7`, `n_leak = 1`); `ξ = 0.07` assumed. At a small R290 heat-pump compressor's size
+the overall efficiency comes out ≈ 0.70, a few % above manufacturer data of such compressors, and
+more at low speed (the constant loss, scaled down to a small size, is small: a heating season with
+an inverter came out ≈ 10 % above a manufacturer fit, on/off ≈ 6 %): absolute COPs are optimistic,
+comparisons at the same compressor hold. Parameters of a specific compressor can be supplied as
+private data (`load_data(:compressor, name)`).
+Any refrigerant: the built-in-volume
 state is a `(T, v)` evaluation for a `ClapeyronRefrigerant`, a Newton in `(p, T)` on the property
 interface otherwise (spline `Refrigerant`).
 """
@@ -138,10 +145,19 @@ struct ScrollCompressor{T <: Real} <: CompressorModel
     speed::T
     η_drive::T
 end
-const ZB12KCU_VS = 5.8 / 3600
-ScrollCompressor(; Vs, rv = 3.08, α = 0.343, W0 = 118.0 * Vs / ZB12KCU_VS, c_leak = 0.0144, n_leak = 1.22, ξ = 0.069,
+const CUEVAS_VS = 28.8 / 3600                       # displacement of the scroll of Cuevas et al. (2010) [m³/s]
+ScrollCompressor(; Vs, rv = 2.609, α = 0.347, W0 = 223.0 * Vs / CUEVAS_VS, c_leak = 0.17 / 8.7, n_leak = 1.0, ξ = 0.07,
                  speed = 1.0, η_drive = 1.0) =
     ScrollCompressor(promote(float.((Vs, rv, α, W0, c_leak, n_leak, ξ, speed, η_drive))...)...)
+
+"""
+    with_displacement(m::ScrollCompressor, Vs) -> ScrollCompressor
+
+The same compressor resized to the displacement `Vs` [m³/s]: the constant loss `W0` scaled with it,
+the other parameters kept (a model of one size applied to a machine of another).
+"""
+with_displacement(m::ScrollCompressor, Vs) =
+    ScrollCompressor(oftype(m.Vs, Vs), m.rv, m.α, m.W0 * Vs / m.Vs, m.c_leak, m.n_leak, m.ξ, m.speed, m.η_drive)
 
 "The same [`ScrollCompressor`](@ref) at the relative speed `speed` (same type: nothing recompiled)."
 with_speed(m::ScrollCompressor, speed) = ScrollCompressor(m.Vs, m.rv, m.α, m.W0, m.c_leak, m.n_leak, m.ξ, oftype(m.Vs, speed), m.η_drive)

@@ -15,12 +15,12 @@ The package uses open data and cited literature.
 | Refrigerant, brine and water properties | [CoolProp](http://www.coolprop.org), [Clapeyron.jl](https://github.com/ClapeyronThermo/Clapeyron.jl) | MIT (dependencies) |
 | Outdoor temperature bins, Stockholm (`examples/data/stockholm_bins.csv`) | SMHI open data, station 98230 | CC BY 4.0 (attribution in the file) |
 | Generic circulator (`GenericCirculator`) | EU Ecodesign regulation for circulators, (EC) 641/2009 as amended by (EU) 622/2012 (EEI procedure); speed range and electronics floor assumed | EU legislation, reusable |
+| Generic scroll compressor (`ScrollCompressor`) | Cuevas et al. (2010), Appl. Therm. Eng. 30, 605–615: identified parameters of a hermetic scroll | cited |
 | Heating curve (`examples/effects.jl`) | Modelica Buildings Library, `SupplyReturnTemperatureReset` | BSD 3-Clause, reimplemented |
 | Correlations and their coefficients | published papers and handbooks, cited in the docstrings | cited |
 
-The scroll compressor's default parameters are still fitted to manufacturer data (cited in the
-docstring); they are being replaced by generic defaults, with manufacturer-derived parameters
-supplied as private data. Circulators and expansion valves are generic (sized for the duty).
+All default parameters are generic: published values or sizing for the duty. Parameters of
+specific products can be supplied as private data (below).
 
 ## Private data
 
