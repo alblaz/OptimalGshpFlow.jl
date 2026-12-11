@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/generic-scroll).
+Last updated: 2026-12-11 (feature/plate-void-fraction, in progress).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -2199,3 +2199,34 @@ Examples: `scroll_model(r; base = SCROLL_BASE)` resizes any scroll to the machin
 `part_load_season(…; scroll)` (on/off without, inverter with the drive efficiency: `with_drive`).
 Tests: the generic scroll (Cuevas' volumetric efficiency, `with_displacement`, a plausible overall
 efficiency); the private fit's three manufacturer points only where present.
+
+## `feature/plate-void-fraction` (7d, in progress, handoff 2026-12-11)
+Question: 7b's inverter result (charge as an input: Rouhani–Axelsson −7.7 % SCOP, homogeneous
++0.7 %) rests on the void fraction at low mass flux. Finding: 7b applied Rouhani–Axelsson's
+*upward* drift to the *down-flow* condenser; in down-flow buoyancy holds the vapour back (void
+above homogeneous), and the condenser's rising holdup at low speed (176 → 223 g) is likely an
+artefact. User decisions: (1) Bhagwat & Ghajar (2014) as the new default (direction-aware, any
+inclination); (2) Rouhani–Axelsson with the drift sign of the flow direction and (3) a falling-film
+model as cross-checks.
+Literature: Buscher 2021 (Exp. Therm. Fluid Sci. 126, 110380; `assets/docs/`): corrugation Froude
+number Fr = c²/(g 2a) (c homogeneous velocity, a corrugation depth): Fr > 1 swirl dominates,
+homogeneous up to α_hom 0.7; Fr < 1 buoyancy and flow direction matter. Our condenser Fr ≈ 0.2
+(x 0.5) – 0.65 (x 0.9) at design, lower at part load; evaporator Fr ≈ 5. Asano et al. (neutron
+radiography, plate exchangers, up-flow): void below homogeneous. Dickes et al. 2017 (ECOS, ORC
+with BPHEs, measured total charge): Hughmark best, homogeneous/Zivi lowest. Will, Schnabel &
+Köhler GL2022/GL2024 (R290 BPHE charge, quick-closing valves; full text paywalled).
+Done (committed): `void_fraction(model, x, sat, G, flow)`, `sat = (ρl, ρv, σ, μl)`
+(`saturation_props`), `flow = (dir, b, ϕ)` (`plate_flow`, `UPFLOW`); evaporator up-flow, condenser
+down-flow, lines up-flow; `RouhaniAxelsson(; directional = false)` (default: 7b unchanged);
+`FallingFilm(; upflow)`: Nusselt film, never below homogeneous; `corrugation_froude`. Tests pass.
+Finding so far: at R290's density ratio the gravity film holds *more* liquid than homogeneous
+(the vapour drags the liquid faster than gravity), so `FallingFilm` reduces to homogeneous in
+down-flow: the condenser's holdup is bounded by homogeneous, not by the upward drift.
+To do: (1) Bhagwat–Ghajar: the equations were not reachable online (LSU thesis 403, Springer
+login): the paper (Int. J. Multiphase Flow 59, 186–205) is needed in `assets/docs/`; implement,
+make it the default of `ChargeModel`; (2) seasons per void model (`charge_input.jl`:
+`charge_voids()`, `charge_part_load`): calling `charge_part_load` inside `open(io -> …)` hangs
+inference (`_limit_type_size`): run each season as its own top-level call (as `void_season!` in the
+session: `design_charge(r; void)`, `part_load_season(r; charge, void, ignore = CHARGE_IGNORE, Qd)`);
+reference seasons (generic scroll): saturated 149 s, fixed 3 K 115 s; (3) charge curve and Tb study
+per model; (4) this section's results, PR. #101 (D4) is merged: merge main into the branch.

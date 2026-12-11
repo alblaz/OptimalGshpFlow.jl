@@ -121,23 +121,29 @@ end
 The season (`part_load_season`, inverter and on/off) with saturated liquid, a fixed 3 K, and the
 design charge (Rouhani–Axelsson, homogeneous); the demand of the saturated case for all.
 """
-function charge_part_load(r; log = devnull, bins = read_bins(), modes = (:inverter, :onoff))
-    dR, dH = design_charge(r), design_charge(r; void = Homogeneous())
+# the void models of the season (7d): the upward drift model of 7b, the drift with the flow direction
+# (down-flow condenser), the falling film (gravity, never below homogeneous), homogeneous
+charge_voids() = Pair{String, Any}["RA, upward (7b)" => RouhaniAxelsson(), "RA, flow direction" => RouhaniAxelsson(directional = true),
+                                   "falling film + RA up" => FallingFilm(), "homogeneous" => Homogeneous()]
+
+function charge_part_load(r; log = devnull, bins = read_bins(), modes = (:inverter, :onoff), voids = charge_voids())
     _log(log, r.name, ": saturated")
     p0 = part_load_season(r; bins = bins, modes = modes, log = log)
     _log(log, r.name, ": fixed 3 K")
     p3 = part_load_season(r; bins = bins, modes = modes, ΔTsub = SUBCOOLING_TARGET, Qd = p0.Qd, log = log)
-    _log(log, r.name, ": charge (RA)")
-    pR = part_load_season(r; bins = bins, modes = modes, charge = dR.M, ignore = CHARGE_IGNORE, Qd = p0.Qd, log = log)
-    _log(log, r.name, ": charge (homogeneous)")
-    pH = part_load_season(r; bins = bins, modes = modes, charge = dH.M, void = Homogeneous(), ignore = CHARGE_IGNORE, Qd = p0.Qd,
-                          log = log)
-    return ["saturated (ΔTsub 0)" => p0, "fixed ΔTsub 3 K" => p3, "charge $(round(Int, 1e3dR.M)) g (RA)" => pR,
-            "charge $(round(Int, 1e3dH.M)) g (homogeneous)" => pH]
+    out = Pair{String, Any}["saturated (ΔTsub 0)" => p0, "fixed ΔTsub 3 K" => p3]
+    for (name, void) in voids          # each through invokelatest: the void models are of different types
+        d = Base.invokelatest(design_charge, r; void = void)
+        _log(log, r.name, ": charge ", round(Int, 1e3d.M), " g, ", name)
+        pl = Base.invokelatest(part_load_season, r; bins = bins, modes = modes, charge = d.M, void = void, ignore = CHARGE_IGNORE,
+                               Qd = p0.Qd, log = log)
+        push!(out, "$(round(Int, 1e3d.M)) g, $name" => pl)
+    end
+    return out
 end
 
 function report_charge_part_load(res)
-    @printf("%-28s %-9s %6s %7s | %6s | %7s %8s\n", "case", "mode", "SCOP", "Δ[%]", "E kWh", "flash h", "ΔTsub h̄")
+    @printf("%-34s %-9s %6s %7s | %6s | %7s %8s\n", "case", "mode", "SCOP", "Δ[%]", "E kWh", "flash h", "ΔTsub h̄")
     ref = Dict(m => _scop(ops) for (m, ops) in last(first(res)).modes)
     for (name, pl) in res, (mode, ops) in pl.modes
         on = [o for o in ops if o.Q > 0 && isfinite(o.ΔTsub)]
@@ -145,7 +151,7 @@ function report_charge_part_load(res)
         flash = sum(o.run * o.hours for o in on if o.ΔTsub < -1e-3; init = 0.0)
         sub = sum(max(o.ΔTsub, 0.0) * o.run * o.hours for o in on) / hrs
         E = sum(o.E * o.hours for o in ops)
-        @printf("%-28s %-9s %6.3f %+7.2f | %6.0f | %7.0f %8.2f\n", name, mode, _scop(ops), 100(_scop(ops) / ref[mode] - 1),
+        @printf("%-34s %-9s %6.3f %+7.2f | %6.0f | %7.0f %8.2f\n", name, mode, _scop(ops), 100(_scop(ops) / ref[mode] - 1),
                 E / 1e3, flash, sub)
     end
 end
