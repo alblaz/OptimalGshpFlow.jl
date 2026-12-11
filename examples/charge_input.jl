@@ -12,6 +12,11 @@ charge is short.
 - (c) `charge_part_load`: the season of `part_load.jl` (inverter and on/off) with the design charge,
   against a fixed 3 K and saturated liquid.
 Flash gas at the condenser outlet is accepted (`CHARGE_IGNORE`): a short charge, not an invalid point.
+7d: the void models of `charge_voids()` (Bhagwat–Ghajar, the default, and its plate variant;
+Rouhani–Axelsson upward as in 7b and with the flow direction; falling film; homogeneous). Run each
+season as its own top-level call (`part_load_season(r; charge = design_charge(r; void).M, void,
+ignore = CHARGE_IGNORE, Qd)`): inside a function or a `do` block, inference of the season with the
+charge keywords did not finish (Julia 1.13).
 
 Usage:
     include("examples/charge_input.jl")

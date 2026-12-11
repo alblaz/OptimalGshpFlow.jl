@@ -2232,24 +2232,36 @@ homogeneous at low quality (0.83 against 0.63 at x 0.1), slightly below above x 
 Season bug fixed: `speed_for`'s first Newton step went far below the minimum speed (0.04 from 1 at
 15 °C); with the charge as an input the cycle did not solve there and the 15–16 °C inverter bins
 (≈ 670 h) were lost. Now kept within `SPEED_RANGE`; the saturated reference unchanged, every season
-38/38 bins (the handoff's earlier charge-season figures may have lacked them).
-Results: design charge (3 K at B0/W35) and season SCOP (generic scroll, Stockholm bins, perfect
-superheat control) against saturated liquid (inverter 5.984, on/off 4.769):
+38/38 bins (the earlier handoff figures may have lacked them).
+Inventory bug fixed (test first): the plate ports took the channels' flow direction. In down-flow at
+low G a drift model holds vapour stagnant as `x → 0⁺` (BG: α(0⁺) ≈ 0.89 at G 5.3, |U_gm| > C_o U_m;
+physical in the channels, a drained film like `FallingFilm`'s 0.90), so the outlet port jumped from
+liquid to 89 % vapour as the outlet turned two-phase: the charge-input cycle at the BG design charge
+settled at 4.33 K instead of 3 K. The port columns are horizontal (`port_flow`: dir 0, Dh the port
+diameter, the mass flux at the port mouth); every model now returns its 3 K at the design charge.
+Results (after both fixes): design charge (3 K at B0/W35) and season SCOP (generic scroll,
+Stockholm bins, perfect superheat control) against saturated liquid (inverter 5.984, on/off 4.769):
 
 | case | charge g | inverter | on/off | flash gas h (inv.) | mean ΔTsub K (inv./on-off) |
 |---|---|---|---|---|---|
 | fixed ΔTsub 3 K | – | +0.90 % | +0.81 % | 0 | 3.00 / 3.00 |
-| Bhagwat–Ghajar | 300 | +0.20 % | +0.96 % | 2792 | 0.50 / 3.92 |
-| BG plate, Re_t 200 | 281 | +0.71 % | +0.96 % | 0 | 1.28 / 3.92 |
-| RA upward (7b) | 400 | −7.89 % | +0.76 % | 4956 | 0.00 / 2.72 |
-| RA flow direction | 273 | −0.02 % | +0.75 % | 2791 | 0.16 / 2.70 |
-| falling film (RA up in the evaporator) | 275 | −0.89 % | +0.74 % | 3823 | 0.13 / 2.63 |
+| Bhagwat–Ghajar | 299 | −0.99 % | +0.68 % | 3829 | 0.15 / 2.36 |
+| BG plate, Re_t 200 | 280 | +0.22 % | +0.67 % | 2402 | 0.41 / 2.35 |
+| RA upward (7b) | 399 | −6.89 % | +0.76 % | 4920 | 0.00 / 2.76 |
+| RA flow direction | 271 | −0.65 % | +0.75 % | 4048 | 0.12 / 2.67 |
+| falling film (RA up in the evaporator) | 287 | −0.71 % | +0.73 % | 3820 | 0.14 / 2.61 |
 | homogeneous | 282 | +0.76 % | +0.85 % | 0 | 1.51 / 3.19 |
 
-Conclusion: 7b's −7.9 % inverter penalty comes only from the upward drift in the down-flow
-condenser. With every direction-aware model the critically charged unit is within −0.9 … +0.8 % of
-saturated liquid (inverter) and +0.7 … +1.0 % (on/off); the design charge 273–300 g (400 g with
-7b's model). The spread among them follows the evaporator's holdup at part load (models that
-hold more liquid there at low G leave the condenser short: flash gas), not the condenser.
-To do: (3) charge curve and Tb study per model (`charge_curve`, `charge_tb_study`); README and
-docstrings; PR.
+Closed-cycle optimum (`tb_case`, nominal speed) at Tb 8 / 0 / −5 °C, COP1* against saturated:
+fixed 3 K +0.96 / +0.93 / +0.94 %; every design charge +0.55 … +0.89 / +0.89 … +0.95 / +0.88 …
++1.00 % (subcooling 1.6–2.7 / 2.8–3.1 / 2.7–3.3 K): at full speed the void model hardly matters.
+Charge curve at B0/W35 (COP1 against the design charge's, 0.6 … 1.6 ×): all models alike, flash gas
+below 0.9 × (−1.2 … −3.0 % at 0.9, −4 … −9 % at 0.8), the optimum at ≈ 1.1 × (+0.3 %), −0.6 … −1.3 %
+at 1.3 × (RA upward −9 %, no cycle from 1.4 ×: its condenser floods), −5 … −9 % at 1.6 ×.
+Conclusion: 7b's −6.9 % inverter penalty comes from the upward drift in the down-flow condenser.
+With every direction-aware model the critically charged unit is within −1.0 … +0.8 % of saturated
+liquid (inverter) and +0.7 … +0.9 % (on/off); design charge 271–299 g (399 g with 7b's model). The
+spread follows the evaporator's holdup at part load (models that hold more liquid there at low G
+leave the condenser short: flash gas). BG as published (laminar C_o in the evaporator) is the most
+pessimistic of them; its plate variant is close to homogeneous.
+To do: README and docstrings; PR.
