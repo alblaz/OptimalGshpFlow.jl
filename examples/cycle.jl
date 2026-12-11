@@ -60,8 +60,24 @@ cycle_guess(S, Tb) = heatpump_guess(S; Te = Tb - 8, Tc = TCOND, T_cold = Tb - 6,
 
 # NonlinearSolve on the closed cycle, results through barriers (`solve` is inferred as `Any`: its
 # `u` passed on to the post-processing would infer the model, Clapeyron included, on it)
-function cycle_solve(S, u0; alg = TrustRegion(), abstol = 1e-10)
-    sol = solve(NonlinearProblem(S, u0), alg; abstol = abstol)
+#
+# Default: Newton with a backtracking line search, at most 50 iterations, then the trust region
+# from the same start if it fails. On 278 recorded part-load problems (fixed subcooling and charge
+# as an input, weighted to the slow ones; 2026-12-11) against TrustRegion alone: 10 against 24–26
+# median iterations, the long tail gone (TrustRegion crept up to 900 iterations), 17 more problems
+# solved with the charge as an input, none lost with a fixed subcooling, 1.9–2.4 × faster, the
+# same solutions (1e-9). Other trust-region radius schemes, Levenberg–Marquardt and RobustMultiNewton
+# were no better or much slower; Broyden failed. `alg` gives a single algorithm instead.
+const NEWTON_BT = NewtonRaphson(; linesearch = NonlinearSolve.BackTracking())
+function cycle_solve(S, u0; alg = nothing, abstol = 1e-10)
+    alg === nothing || return _cycle_solve(S, u0, alg, abstol, 1000)
+    s = _cycle_solve(S, u0, NEWTON_BT, abstol, 50)
+    s.ok && return s
+    t = _cycle_solve(S, u0, TrustRegion(), abstol, 1000)
+    return (ok = t.ok, u = t.u, iterations = s.iterations + t.iterations)
+end
+function _cycle_solve(S, u0, alg, abstol, maxiters)
+    sol = solve(NonlinearProblem(S, u0), alg; abstol = abstol, maxiters = maxiters)
     u = convert(Vector{Float64}, sol.u)::Vector{Float64}
     return (ok = (SciMLBase.successful_retcode(sol)::Bool && all(isfinite, u)), u = u, iterations = Int(sol.stats.nsteps)::Int)
 end

@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-10 (feature/charge-input).
+Last updated: 2026-12-11 (perf/charge-reuse).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -76,7 +76,8 @@ unconstrained solvers can be used.
 | 6b | `feature/expansion-valve` | expansion valves set the evaporator superheat (≥ 1 K, two zones): `ThermostaticValve` (Danfoss TD 1 R290 fit), `ElectronicValve` (ETS 6-18, EKD 316 load-defined reference, saturation); `heatpump_cycle(…; valve)`; `examples/valve.jl` | merged (#92) |
 | 6c | `study/part-load-valves` | part load (11c) with the valves of 6b: `examples/part_load_valves.jl`; part-load options passed positionally (keyword splats of the valve closure hung inference) | merged (#93) |
 | 7 | `feature/refrigerant-charge` | refrigerant charge as post-processing: `refrigerant_charge(S, u; void, ports, piping, compressor)` (void fractions `Homogeneous`, `Zivi`, `RouhaniAxelsson`; plate channels and ports, lines, shell gas, oil), `charge_limits`, `min_room_area` (IEC 60335-2-40); `examples/charge.jl` | merged (#94) |
-| 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | PR |
+| 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | merged (#95) |
+| 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -2023,3 +2024,45 @@ optimal brine flow unchanged.
   receiver) for part load: plate void-fraction data (or a measured charge curve at part load) needed.
 - The 16 °C bin of the inverter season found no point with either charge model (323 h, 150 W
   demand: < 0.5 % of the heat, left out of those SCOPs). Run: 16 min for the four seasons.
+
+## `perf/charge-reuse` (7c, 2026-12-11)
+Why the charge-input season (7b) took 3.4 × a fixed-subcooling one (user question). Measured at a
+part-load point (minimum of repeated runs): CoolProp's surface tension is not the cost (0.9 µs,
+2.8 µs with Duals, as any Clapeyron saturation property; homogeneous, without σ, only 7 % cheaper
+per residual). The inventory repeated work: saturated properties at the same two pressures in every
+two-phase density, `vapour_T_ph(pc, h_dis)` three times per residual. User decisions: skip a σ
+correlation (Mulero 2012, the one CoolProp uses: possible later, ForwardDiff-native), do the reuse.
+
+Library: `saturation_props(void, r, p)` → `(ρl, ρv, σ)` once per pressure (σ only for
+Rouhani–Axelsson), `twophase_density(void, sat, x1, x2, G)`; `_condenser_inventory` from the zone
+quantities (`Tdis`, `x_out`, `ysub`); the evaporator reports its channels and ports with the
+two-phase and suction lines and the shell gas, the condenser with the discharge and liquid lines
+(`ChargeModel` carries `piping`, `compressor`); `ChargeBalance(; refrigerant, M, model)` is
+`M_e + M_c + oil − M` with no cycle ports. `refrigerant_charge` keeps its breakdown (same functions).
+The liquid line now at the condenser's `x_out` (exactly 0 with a fixed subcooling). Residual
+258 → 164 µs (fixed subcooling 124–133 µs), Jacobian ≈ 760–810 against 680 µs.
+
+The rest was the solver. A season with the charge: the same number of solves as with a fixed
+subcooling, but 28 iterations per solve against 11, and 29 failed solves taking 188 s (≈ 700
+iterations each): `TrustRegion` creeps (successful solves up to 911 iterations, median 7). A cap
+(100) halves the time but loses solves that would converge. 278 recorded problems (both seasons,
+weighted to the slow and failed ones), 300 iterations, against the recorded solutions:
+| solver | fixed: ok / its median, 90 % / time | charge: ok / its median, 90 % / time |
+|---|---|---|
+| TrustRegion (default) | 120/129, 26, 69, 23.6 s | 118/149, 24, 71, 68.9 s |
+| TrustRegion NLsolve / Hei / NocedalWright | 120 / 119 / 118, ≈ 30, 70–90 | 116 / 112 / 121, ≈ 22, 60–80, 66–103 s |
+| TrustRegion Yuan / Bastin / Fan | 53 / 110 / 97 (lose many) | 85 / 104 / 101 |
+| Newton + BackTracking | 118 (−3), 10, 18, 30.6 s | 135 (+17), 10, 17, 27.5 s |
+| LevenbergMarquardt | 115 (−11), 25, 72 | 130 (+11), 25, 77 |
+| RobustMultiNewton | 127 (+7), 29, 89, 89.6 s | 136 (+17), 27, 485, 401.8 s |
+| Broyden | 0 | 0 |
+| Newton + BackTracking (50) → TrustRegion | 121 (+1, −0), 10, 19, 12.6 s | 136 (+17, −1), 10, 17, 28.3 s |
+Solutions the same within 1e-9 (relative) where both converge. `examples/cycle.jl` `cycle_solve`:
+Newton with backtracking at most 50 iterations, then TrustRegion from the same start (`alg`
+for a single algorithm). The continuation of `study_cycle_tb` (package extension) keeps
+TrustRegion.
+
+Whole seasons (run only, compile excluded): fixed 3 K 107 → 99 s (SCOP 5.4774 / 4.5462 unchanged);
+charge (Rouhani–Axelsson) 360 → 147 s, and the 16 °C bin that both earlier solvers missed is now
+found (inverter SCOP 5.007 → 5.009 with it; on/off 4.5445). A charge-input season now costs
+1.5 × a fixed-subcooling one (3.4 × before). The charge curve: identical, 5.7 → 2.1 s.

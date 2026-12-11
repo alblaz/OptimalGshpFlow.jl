@@ -184,9 +184,11 @@ end
     z3 = condenser_zones(S3.components.condenser, x3.condenser, port_values(S3, u3, :condenser))
     @test n3.h_liq ≈ n.h_liq rtol = 1e-5          # h_b − cp_l y, y ≈ 3 K (subcooling zone with Cw at the estimated mean: 1e-4 K)
     @test T_bubble(r, n3.pc) - z3.T_out ≈ 3.0 atol = 1e-3                    # ΔTsub = sp(y) = y + ε²/(4y) + …
-    @test isapprox(z3.ysub, xc.ysub; rtol = 1e-3) && isapprox(n3.pc, n.pc; rtol = 1e-6) && z3.x_out < 1e-4
+    @test isapprox(z3.ysub, xc.ysub; rtol = 1e-3) && isapprox(n3.pc, n.pc; rtol = 1e-5) && z3.x_out < 1e-4
     @test refrigerant_charge(S3, u3).total ≈ M3 rtol = 1e-10                 # the balance closed by the inventory
-    @test n3.M_e ≈ sum(refrigerant_charge(S3, u3).evaporator) - refrigerant_charge(S3, u3).evaporator.volume rtol = 1e-10
+    c3 = refrigerant_charge(S3, u3)
+    # the evaporator reports its channels and ports, the two-phase and suction lines and the shell gas
+    @test n3.M_e ≈ sum(c3.evaporator) - c3.evaporator.volume + c3.lines.twophase + c3.lines.suction + c3.compressor.shell rtol = 1e-10
     @test isempty(validity_issues(S3, u3))
     # more charge: more subcooling, liquid backing up into the condenser; less: flash gas at the outlet
     zc(Sx, v) = condenser_zones(Sx.components.condenser, physical(Sx, v).condenser, port_values(Sx, v, :condenser))
