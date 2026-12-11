@@ -2115,7 +2115,7 @@ Tb 8 / 0 / −5 °C, COP1 +1.1 / 0.0 / −0.2 %.
   (0.35–0.6 × design over the season) and costs ≈ 20 kWh/year (−0.5 % SCOP); on/off gains (+0.35 %)
   from the cheaper pump at high flow (optimum 0.6–0.7, 1.0 at 8 °C on a flat optimum).
 - Practical reading: at part load the brine pump runs at 0.35–0.6 × the design flow, near but above
-  its minimum speed (settings ≈ 0.7–0.85 of the PWM range); the optimal-flow result of the study
+  its minimum speed (setting ≈ 0.55–0.8 between the maximum- and minimum-speed curves, Tb 0 °C); the optimal-flow result of the study
   holds with a real circulator, shifted up by ≈ 0.05.
 - Caveats: one pump (sized for this loop: design flow at setting 0.19); the water-side pump keeps
   the constant efficiency; catalog P1 for water.
