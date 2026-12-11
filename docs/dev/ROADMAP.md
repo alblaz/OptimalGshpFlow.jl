@@ -2200,7 +2200,7 @@ Examples: `scroll_model(r; base = SCROLL_BASE)` resizes any scroll to the machin
 Tests: the generic scroll (Cuevas' volumetric efficiency, `with_displacement`, a plausible overall
 efficiency); the private fit's three manufacturer points only where present.
 
-## `feature/plate-void-fraction` (7d, in progress, 2026-12-11)
+## `feature/plate-void-fraction` (7d, 2026-12-11)
 Question: 7b's inverter result (charge as an input: Rouhani–Axelsson −7.7 % SCOP, homogeneous
 +0.7 %) rests on the void fraction at low mass flux. Finding: 7b applied Rouhani–Axelsson's
 *upward* drift to the *down-flow* condenser; in down-flow buoyancy holds the vapour back, and the
@@ -2264,4 +2264,4 @@ liquid (inverter) and +0.7 … +0.9 % (on/off); design charge 271–299 g (399 g
 spread follows the evaporator's holdup at part load (models that hold more liquid there at low G
 leave the condenser short: flash gas). BG as published (laminar C_o in the evaporator) is the most
 pessimistic of them; its plate variant is close to homogeneous.
-To do: README and docstrings; PR.
+Tests: Bhagwat–Ghajar (direction, equal densities, AD), the plate variant, the inventory continuous as the outlet turns two-phase; `@inferred` on the default.

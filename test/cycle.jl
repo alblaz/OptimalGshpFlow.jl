@@ -113,7 +113,7 @@
     phx = evap.plateheatexchanger
     @test channel_volume(phx) ≈ (phx.np - 1) / 2 * phx.b * phx.W * phx.L
     @test refrigerant_charge(S, u; void = RAd).condenser.condensation < refrigerant_charge(S, u; void = RouhaniAxelsson()).condenser.condensation
-    @test refrigerant_charge(S, u).total == refrigerant_charge(S, u; void = BG).total          # the default
+    @test refrigerant_charge(S, u).total == @inferred(refrigerant_charge(S, u; void = BG)).total   # the default
     @test refrigerant_charge(S, u; void = ff).condenser.condensation ≤ refrigerant_charge(S, u; void = Homogeneous()).condenser.condensation
     c = [@inferred(refrigerant_charge(S, u; void = m)) for m in (Homogeneous(), RouhaniAxelsson())]
     @test c[1].total < refrigerant_charge(S, u; void = Zivi()).total < c[2].total
