@@ -48,14 +48,28 @@ Mean density of a two-phase zone at the pressure `p` whose quality varies linear
 `x2` along it (8-point Gauss–Legendre), void fraction from `model` ([`VoidFraction`](@ref)) at the
 mass flux `G`. Saturated densities at `p` (a blend's glide is not resolved).
 """
-function twophase_density(model::VoidFraction, r::AbstractRefrigerant, p, x1, x2, G)
-    ρl, ρv, σ = ρ_bubble(r, p), ρ_dew(r, p), surface_tension(r, p)
+twophase_density(model::VoidFraction, r::AbstractRefrigerant, p, x1, x2, G) =
+    twophase_density(model, saturation_props(model, r, p), x1, x2, G)
+
+"""
+    saturation_props(model::VoidFraction, r, p) -> (ρl, ρv, σ)
+
+Saturated densities at the pressure `p` and the surface tension where the void model needs it
+(Rouhani–Axelsson; zero otherwise): computed once per pressure and passed to
+`twophase_density(model, sat, x1, x2, G)` for every zone at that pressure.
+"""
+saturation_props(model::VoidFraction, r::AbstractRefrigerant, p) = (ρ_bubble(r, p), ρ_dew(r, p), _void_σ(model, r, p))
+_void_σ(::RouhaniAxelsson, r, p) = surface_tension(r, p)
+_void_σ(::VoidFraction, r, p) = zero(p)
+
+function twophase_density(model::VoidFraction, sat::Tuple, x1, x2, G)
+    ρl, ρv, σ = sat
     return sum(_GL8_WEIGHTS[i] * _twophase_ρ(model, x1 + (x2 - x1) * _GL8_NODES[i], ρl, ρv, G, σ) for i in 1:8)
 end
 # homogeneous: closed form, ρ̄ = ln(v₂/v₁)/((x₂ − x₁)(1/ρv − 1/ρl)), v = x/ρv + (1 − x)/ρl (the
 # quadrature misses it by 1 % from x = 0 at evaporating pressures: ρ peaks there)
-function twophase_density(::Homogeneous, r::AbstractRefrigerant, p, x1, x2, G)
-    ρl, ρv = ρ_bubble(r, p), ρ_dew(r, p)
+function twophase_density(::Homogeneous, sat::Tuple, x1, x2, G)
+    ρl, ρv, _ = sat
     v1, v2 = x1 / ρv + (1 - x1) / ρl, x2 / ρv + (1 - x2) / ρl
     abs(x2 - x1) < 1e-6 && return 2 / (v1 + v2)
     return log(v2 / v1) / ((x2 - x1) * (1 / ρv - 1 / ρl))
@@ -138,15 +152,19 @@ Base.@kwdef struct CompressorCharge{T <: Real}
 end
 
 """
-    ChargeModel(; void = RouhaniAxelsson(), ports = PlatePorts(), scale = 0.1)
+    ChargeModel(; void = RouhaniAxelsson(), ports = PlatePorts(), piping = Piping(),
+                compressor = CompressorCharge(), scale = 0.1)
 
-How a component computes the refrigerant mass it holds when the charge is an input
-([`ChargeBalance`](@ref)): void fraction, plate ports, and the mass scale [kg] of its charge
-residual.
+The refrigerant inventory of a cycle whose charge is an input ([`ChargeBalance`](@ref)): void
+fraction, plate ports, lines and compressor, and the mass scale [kg] of the charge residuals. The
+evaporator reports its channels and ports with the two-phase and suction lines and the compressor
+shell gas (all at its states), the condenser its own with the discharge and liquid lines.
 """
 Base.@kwdef struct ChargeModel{V <: VoidFraction, T <: Real}
     void::V = RouhaniAxelsson()
     ports::PlatePorts{T} = PlatePorts()
+    piping::Piping{T} = Piping()
+    compressor::CompressorCharge{T} = CompressorCharge()
     scale::T = 0.1
 end
 

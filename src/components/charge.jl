@@ -5,96 +5,87 @@ cycle whose charge is given (`ChargeBalance`; evaporator and condenser with a `C
 their mass on a port `M`).
 =#
 
-# evaporator: two-phase zone (inlet quality → 1), superheat zone (vapour at the mean of the dew
-# point and the outlet densities), ports (inlet at the inlet quality, outlet vapour)
-function _evaporator_charge(c::Evaporator, xs, pe, hei, T_suc, m, void::VoidFraction, ports::PlatePorts)
-    r, phx = c.refrigerant, c.plateheatexchanger
+# evaporator side, all at its states: two-phase zone (inlet quality → 1), superheat zone (vapour at
+# the mean of the dew point and outlet densities), ports (inlet at the inlet quality, outlet
+# vapour), the two-phase line (valve → evaporator) and the suction line, the compressor shell gas
+# (low-side scroll, suction state). Saturation properties once (`saturation_props`).
+function _evaporator_inventory(c::Evaporator, xs, pe, hei, T_suc, m, model::ChargeModel)
+    r, phx, void, piping = c.refrigerant, c.plateheatexchanger, model.void, model.piping
+    sat = saturation_props(void, r, pe)
     hl, hv = h_bubble(r, pe), h_dew(r, pe)
     x_in = (hei - hl) / (hv - hl)
-    V, Vp = channel_volume(phx), port_volume(ports, phx)
+    V, Vp = channel_volume(phx), port_volume(model.ports, phx)
     G = channel_mass_flux(phx, m)
     ρ_suc = ρ_pT(r, pe, T_suc; phase = :vapor)
-    return (twophase = xs * V * twophase_density(void, r, pe, x_in, one(x_in), G),
-            superheat = (1 - xs) * V * (ρ_dew(r, pe) + ρ_suc) / 2,
-            ports = Vp * (twophase_density(void, r, pe, x_in, x_in, G) + ρ_suc))
+    tp = piping.twophase
+    hx = (twophase = xs * V * twophase_density(void, sat, x_in, one(x_in), G),
+          superheat = (1 - xs) * V * (sat[2] + ρ_suc) / 2,
+          ports = Vp * (twophase_density(void, sat, x_in, x_in, G) + ρ_suc))
+    lines = (twophase = line_volume(tp) * twophase_density(void, sat, x_in, x_in, line_mass_flux(tp, m)),
+             suction = line_volume(piping.suction) * ρ_suc)
+    return (hx = hx, lines = lines, shell = model.compressor.V_shell * ρ_suc)
 end
 
-# condenser: desuperheating (vapour, mean of discharge and dew densities), condensation (quality
-# 1 → x_out), subcooling (liquid), ports (inlet vapour, outlet at x_out: liquid unless flash gas)
-function _condenser_charge(c::Condenser, xd, ysub, x_out, pc, h_in, m, void::VoidFraction, ports::PlatePorts)
-    r, phx = c.refrigerant, c.plateheatexchanger
-    V, Vp = channel_volume(phx), port_volume(ports, phx)
+# condenser side, from its zone quantities `z` (discharge temperature, outlet quality, subcooling
+# area): desuperheating (vapour, mean of discharge and dew densities), condensation (quality
+# 1 → x_out), subcooling (liquid), ports (inlet vapour, outlet at x_out), the discharge line and
+# the liquid line (at x_out: flash gas when short of charge, else liquid)
+function _condenser_inventory(c::Condenser, xd, z, pc, m, model::ChargeModel)
+    r, phx, void, piping = c.refrigerant, c.plateheatexchanger, model.void, model.piping
+    sat = saturation_props(void, r, pc)
+    V, Vp = channel_volume(phx), port_volume(model.ports, phx)
     G = channel_mass_flux(phx, m)
-    ρ_dis = ρ_pT(r, pc, vapour_T_ph(r, pc, h_in); phase = :vapor)
-    ρ_out = twophase_density(void, r, pc, x_out, x_out, G)
-    return (desuperheat = xd * V * (ρ_dis + ρ_dew(r, pc)) / 2,
-            condensation = (1 - xd) * (1 - ysub) * V * twophase_density(void, r, pc, one(xd), x_out, G),
-            subcooling = (1 - xd) * ysub * V * ρ_bubble(r, pc),
-            ports = Vp * (ρ_dis + ρ_out))
-end
-
-# lines and compressor from the cycle nodes; the liquid line at the quality of h_liq (flash gas
-# with an undercharge, else liquid: positive part smoothed)
-function _lines_charge(r, pc, p_suc, T_suc, m, h_dis, h_liq, void::VoidFraction, piping::Piping, compressor::CompressorCharge)
-    hb, hd = h_bubble(r, pc), h_dew(r, pc)
-    x_liq = _smoothplus((h_liq - hb) / (hd - hb), 1e-4)
-    hl_e, hv_e = h_bubble(r, p_suc), h_dew(r, p_suc)
-    x_in = (h_liq - hl_e) / (hv_e - hl_e)
-    ρ_suc = ρ_pT(r, p_suc, T_suc; phase = :vapor)
-    ρ_dis = ρ_pT(r, pc, vapour_T_ph(r, pc, h_dis); phase = :vapor)
-    lq, tp = piping.liquid, piping.twophase
-    lines = (liquid = (line_volume(lq) + piping.V_extra) * twophase_density(void, r, pc, x_liq, x_liq, line_mass_flux(lq, m)),
-             twophase = line_volume(tp) * twophase_density(void, r, p_suc, x_in, x_in, line_mass_flux(tp, m)),
-             suction = line_volume(piping.suction) * ρ_suc,
+    ρ_dis = ρ_pT(r, pc, z.Tdis; phase = :vapor)
+    ρ_out = twophase_density(void, sat, z.x_out, z.x_out, G)
+    lq = piping.liquid
+    hx = (desuperheat = xd * V * (ρ_dis + sat[2]) / 2,
+          condensation = (1 - xd) * (1 - z.ysub) * V * twophase_density(void, sat, one(xd), z.x_out, G),
+          subcooling = (1 - xd) * z.ysub * V * sat[1],
+          ports = Vp * (ρ_dis + ρ_out))
+    lines = (liquid = (line_volume(lq) + piping.V_extra) * twophase_density(void, sat, z.x_out, z.x_out, line_mass_flux(lq, m)),
              discharge = line_volume(piping.discharge) * ρ_dis)
-    return (lines = lines, compressor = (shell = compressor.V_shell * ρ_suc, oil = dissolved_mass(compressor.oil)))
+    return (hx = hx, lines = lines)
 end
 
 """
     held_charge(c::Evaporator, x, p, model::ChargeModel)
     held_charge(c::Condenser, x, p, model::ChargeModel)
 
-Refrigerant mass [kg] in the channels and ports of a cycle evaporator or condenser at its internal
-unknowns `x` and ports `p` (the inventory of [`refrigerant_charge`](@ref)).
+Refrigerant mass [kg] a cycle evaporator or condenser reports when the charge is an input, at its
+internal unknowns `x` and ports `p`: its channels and ports, with the evaporator the two-phase and
+suction lines and the compressor shell gas, with the condenser the discharge and liquid lines (the
+parts at their states: no property evaluated twice). The oil is in [`ChargeBalance`](@ref).
 """
-held_charge(c::Evaporator, x, p, model::ChargeModel) =
-    sum(_evaporator_charge(c, x.xs, p.p_suc, p.hei, p.T_suc, p.m, model.void, model.ports))
+function held_charge(c::Evaporator, x, p, model::ChargeModel)
+    e = _evaporator_inventory(c, x.xs, p.p_suc, p.hei, p.T_suc, p.m, model)
+    return sum(e.hx) + sum(e.lines) + e.shell
+end
 held_charge(c::Condenser, x, p, model::ChargeModel) = held_charge(c, x, p, _condenser_zones(c, x, p), model)
-held_charge(c::Condenser, x, p, z, model::ChargeModel) =
-    sum(_condenser_charge(c, x.xd, z.ysub, z.x_out, p.pc, p.h_in, p.m, model.void, model.ports))
+function held_charge(c::Condenser, x, p, z, model::ChargeModel)
+    k = _condenser_inventory(c, x.xd, z, p.pc, p.m, model)
+    return sum(k.hx) + sum(k.lines)
+end
 
 """
-    ChargeBalance(; refrigerant, M, model = ChargeModel(), piping = Piping(), compressor = CompressorCharge())
+    ChargeBalance(; refrigerant, M, model = ChargeModel())
 
 The refrigerant charge `M` [kg] as an input of a closed cycle (`heatpump_cycle(…; charge)`): one
-residual, `M_e + M_c + lines + compressor − M` (scaled by `M`), with the masses held by the
-evaporator and the condenser on the nodes `M_e`, `M_c` (their ports `M`, [`ChargeModel`](@ref)),
-and the lines ([`Piping`](@ref)) and compressor ([`CompressorCharge`](@ref)) from the cycle nodes.
-The condenser outlet state follows ([`with_charge`](@ref)): subcooling, or flash gas when the
-charge is short.
+residual, `M_e + M_c + oil − M` (scaled by `M`), with the masses reported by the evaporator and the
+condenser on the nodes `M_e`, `M_c` ([`held_charge`](@ref): channels, ports, lines, shell gas) and
+the refrigerant dissolved in the oil (`model.compressor.oil`). The condenser outlet state follows
+([`with_charge`](@ref)): subcooling, or flash gas when the charge is short.
 """
-struct ChargeBalance{R <: AbstractRefrigerant, T <: Real, C <: ChargeModel, P <: Piping, K <: CompressorCharge} <: AbstractComponent
+struct ChargeBalance{R <: AbstractRefrigerant, T <: Real, C <: ChargeModel} <: AbstractComponent
     refrigerant::R
     M::T
     model::C
-    piping::P
-    compressor::K
-    cycleports::CyclePorts{T}
 end
-function ChargeBalance(; refrigerant, M, model::ChargeModel = ChargeModel(), piping::Piping = Piping(),
-                       compressor::CompressorCharge = CompressorCharge())
-    cp = CyclePorts(refrigerant)
-    return ChargeBalance(refrigerant, convert(typeof(cp.pscale), M), model, piping, compressor, cp)
-end
+ChargeBalance(; refrigerant, M, model::ChargeModel = ChargeModel()) = ChargeBalance(refrigerant, float(M), model)
 unknowns(::ChargeBalance) = (;)
-function ports(b::ChargeBalance)
-    cp = b.cycleports
-    return (M_e = Free(), M_c = Free(), pc = cp.p, p_suc = cp.p, T_suc = Free(), m = cp.m, h_dis = cp.h, h_liq = cp.h)
-end
+ports(::ChargeBalance) = (M_e = Free(), M_c = Free())
 residual_scales(b::ChargeBalance) = (b.M,)
 function residuals!(r, b::ChargeBalance, x, p)
-    lc = _lines_charge(b.refrigerant, p.pc, p.p_suc, p.T_suc, p.m, p.h_dis, p.h_liq, b.model.void, b.piping, b.compressor)
-    r[1] = p.M_e + p.M_c + sum(lc.lines) + sum(lc.compressor) - b.M
+    r[1] = p.M_e + p.M_c + dissolved_mass(b.model.compressor.oil) - b.M
     return nothing
 end
 
@@ -119,16 +110,17 @@ Zone lengths from the solution (area fractions, uniform channels); two-phase den
 function refrigerant_charge(S, u; void::VoidFraction = RouhaniAxelsson(), ports::PlatePorts = PlatePorts(),
                             piping::Piping = Piping(), compressor::CompressorCharge = CompressorCharge())
     (; evaporator, condenser) = S.components
-    r = evaporator.refrigerant
+    model = ChargeModel(void = void, ports = ports, piping = piping, compressor = compressor)
     ph = physical(S, u)
     n = ph.nodes
-    ev = _evaporator_charge(evaporator, ph.evaporator.xs, n.p_suc, n.h_liq, n.T_suc, n.m, void, ports)
+    e = _evaporator_inventory(evaporator, ph.evaporator.xs, n.p_suc, n.h_liq, n.T_suc, n.m, model)
     z = _condenser_zones(condenser, ph.condenser, port_values(S, u, :condenser))
-    cd = _condenser_charge(condenser, ph.condenser.xd, z.ysub, z.x_out, n.pc, n.h_dis, n.m, void, ports)
-    lc = _lines_charge(r, n.pc, n.p_suc, n.T_suc, n.m, n.h_dis, n.h_liq, void, piping, compressor)
-    total = sum(ev) + sum(cd) + sum(lc.lines) + sum(lc.compressor)
+    k = _condenser_inventory(condenser, ph.condenser.xd, z, n.pc, n.m, model)
+    lines = (liquid = k.lines.liquid, twophase = e.lines.twophase, suction = e.lines.suction, discharge = k.lines.discharge)
+    cp = (shell = e.shell, oil = dissolved_mass(compressor.oil))
+    total = sum(e.hx) + sum(k.hx) + sum(lines) + sum(cp)
     ephx, cphx = evaporator.plateheatexchanger, condenser.plateheatexchanger
-    return (evaporator = (ev..., volume = channel_volume(ephx) + 2port_volume(ports, ephx)),
-            condenser = (cd..., volume = channel_volume(cphx) + 2port_volume(ports, cphx)),
-            lines = lc.lines, compressor = lc.compressor, total = total)
+    return (evaporator = (e.hx..., volume = channel_volume(ephx) + 2port_volume(ports, ephx)),
+            condenser = (k.hx..., volume = channel_volume(cphx) + 2port_volume(ports, cphx)),
+            lines = lines, compressor = cp, total = total)
 end
