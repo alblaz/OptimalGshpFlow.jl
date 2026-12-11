@@ -79,8 +79,29 @@
         @test twophase_density(m, r, pev, 0.0, 1.0, 15.0) ≈ mid(m, 0.0, 1.0) rtol = 1e-3       # quadrature 3e-4 (Zivi)
         @test twophase_density(m, r, pev, 0.25, 0.25, 15.0) ≈ mid(m, 0.25, 0.25) rtol = 1e-8
     end
+    # flow direction (plate channel, b 2 mm, ϕ 1.24): directional drift and the falling film in down-flow
+    μl = μ_bubble(r, pev)
+    sat = (ρl, ρv, σ, μl)
+    up, down = (dir = 1, b = 0.002, ϕ = 1.24), (dir = -1, b = 0.002, ϕ = 1.24)
+    RAd = RouhaniAxelsson(directional = true)
+    αh = void_fraction(Homogeneous(), 0.4, sat, 5.0, down)
+    @test void_fraction(RAd, 0.4, sat, 5.0, down) > void_fraction(RAd, 0.4, sat, 5.0, up)
+    @test void_fraction(RAd, 0.4, sat, 5.0, up) ≈ void_fraction(RouhaniAxelsson(), 0.4, ρl, ρv, 5.0, σ)       # up-flow: as before
+    @test void_fraction(RAd, 0.4, sat, 5.0, down) < 1 && isapprox(void_fraction(RAd, 0.4, sat, 1e7, down), void_fraction(RAd, 0.4, sat, 1e7, up); rtol = 1e-5)
+    ff = FallingFilm()
+    @test void_fraction(ff, 0.4, sat, 5.0, down) ≥ αh && void_fraction(ff, 0.4, sat, 5.0, up) == void_fraction(RouhaniAxelsson(), 0.4, sat, 5.0, up)
+    # at R290's density ratio the homogeneous void fraction exceeds the gravity film's (vapour drag carries the
+    # liquid faster than gravity alone): homogeneous; a film where it holds less liquid (dense vapour):
+    # thinner at low flow
+    @test void_fraction(ff, 0.6, sat, 5.0, down) == void_fraction(Homogeneous(), 0.6, sat, 5.0, down)
+    dense = (500.0, 150.0, σ, μl)
+    @test void_fraction(ff, 0.6, dense, 5.0, down) > void_fraction(Homogeneous(), 0.6, dense, 5.0, down)
+    @test 1 - void_fraction(ff, 0.6, dense, 2.0, down) < 1 - void_fraction(ff, 0.6, dense, 8.0, down)
+    @test corrugation_froude(5.0, 0.5, ρl, ρv, 0.002) ≈ (5.0 * (0.5 / ρv + 0.5 / ρl))^2 / (9.81 * 0.004)
     phx = evap.plateheatexchanger
     @test channel_volume(phx) ≈ (phx.np - 1) / 2 * phx.b * phx.W * phx.L
+    @test refrigerant_charge(S, u; void = RAd).condenser.condensation < refrigerant_charge(S, u).condenser.condensation
+    @test refrigerant_charge(S, u; void = ff).condenser.condensation ≤ refrigerant_charge(S, u; void = Homogeneous()).condenser.condensation
     c = [@inferred(refrigerant_charge(S, u; void = m)) for m in (Homogeneous(), RouhaniAxelsson())]
     @test c[1].total < refrigerant_charge(S, u; void = Zivi()).total < c[2].total
     cR = c[2]

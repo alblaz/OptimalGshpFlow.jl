@@ -6,33 +6,102 @@ Refrigerant charge (heat pump item 7): the refrigerant mass of a solved cycle, a
 Two-phase zones: mean density ρ̄ = ∫ [α ρ_v + (1 − α) ρ_l] over the zone, the quality varying
 linearly along it (uniform heat flux), α from a void-fraction model ([`VoidFraction`](@ref)).
 The void fraction sets most of the uncertainty: at the low mass fluxes of plate channels
-(G ≈ 5–10 kg/(m² s) at the design point) the drift-flux model gives a mean density several times the homogeneous one.
+(G ≈ 5–10 kg/(m² s) at the design point) the models differ by several times in the mean density,
+and buoyancy makes the flow direction matter (evaporation upward, condensation downward).
 =#
 
 """
     VoidFraction
 
-Void-fraction model of a two-phase flow: `void_fraction(model, x, ρl, ρv, G, σ)` (quality `x`,
-saturated densities, mass flux `G` [kg/(m² s)], surface tension `σ` [N/m]).
-- [`Homogeneous`](@ref): no slip (the lowest charge);
+Void-fraction model of a two-phase flow: `void_fraction(model, x, sat, G, flow)` (quality `x`;
+`sat = (ρl, ρv, σ, μl)` saturated densities, surface tension [N/m] and liquid viscosity [Pa s] where
+the model needs them, [`saturation_props`](@ref); mass flux `G` [kg/(m² s)]; `flow = (dir, b, ϕ)` the
+flow direction, +1 upward, −1 downward, and the plate channel's gap `b` [m] and enlargement factor
+`ϕ`: [`plate_flow`](@ref)). The six-argument form `void_fraction(model, x, ρl, ρv, G, σ)` is upward
+flow.
+- [`Homogeneous`](@ref): no slip;
 - [`Zivi`](@ref): slip ratio `(ρl/ρv)^(1/3)` (minimum entropy production);
-- [`RouhaniAxelsson`](@ref): drift flux (Rouhani & Axelsson 1970, the usual model of charge
-  studies); depends on `G` and `σ`.
+- [`RouhaniAxelsson`](@ref): drift flux (Rouhani & Axelsson 1970), the drift (buoyancy) term with
+  the flow direction's sign, or always upward (`directional = false`, as in 7/7b);
+- [`FallingFilm`](@ref): downward flow as a gravity-drained film (Nusselt), never below homogeneous;
+  upward flow by another model.
+In plate channels buoyancy matters at low corrugation Froude numbers (Buscher 2021, Exp. Therm.
+Fluid Sci. 126, 110380: below 1 slip depends on the flow direction, above 1 the swirl of the
+corrugations makes the flow homogeneous up to a homogeneous void fraction of 0.7):
+[`corrugation_froude`](@ref).
 """
 abstract type VoidFraction end
 "Homogeneous void fraction (no slip), see [`VoidFraction`](@ref)."
 struct Homogeneous <: VoidFraction end
 "Zivi (1964) void fraction, slip ratio `(ρl/ρv)^(1/3)`, see [`VoidFraction`](@ref)."
 struct Zivi <: VoidFraction end
-"Rouhani–Axelsson (1970) drift-flux void fraction, see [`VoidFraction`](@ref)."
-struct RouhaniAxelsson <: VoidFraction end
+"""
+    RouhaniAxelsson(; directional = false)
 
-void_fraction(::Homogeneous, x, ρl, ρv, G, σ) = x / (x + (1 - x) * ρv / ρl)
-void_fraction(::Zivi, x, ρl, ρv, G, σ) = x / (x + (1 - x) * (ρv / ρl)^(2/3))
-function void_fraction(::RouhaniAxelsson, x, ρl, ρv, G, σ)
-    g = 9.81
-    drift = 1.18 * (1 - x) * (g * σ * (ρl - ρv))^(1/4) / (G * sqrt(ρl))
-    return (x / ρv) / ((1 + 0.12 * (1 - x)) * (x / ρv + (1 - x) / ρl) + drift)
+Rouhani–Axelsson (1970) drift-flux void fraction, see [`VoidFraction`](@ref): distribution parameter
+`1 + 0.12 (1 − x)`, drift velocity `1.18 (g σ Δρ)^{1/4} (1 − x)/√ρl`. The drift is buoyancy: with
+`directional = true` its sign follows the flow direction (downward flow: the vapour held back, a
+void fraction above the no-drift one, capped below 1); `false` (default, as in 7/7b) always upward.
+"""
+struct RouhaniAxelsson <: VoidFraction
+    directional::Bool
+end
+RouhaniAxelsson(; directional = false) = RouhaniAxelsson(directional)
+"""
+    FallingFilm(; upflow = RouhaniAxelsson())
+
+Downward flow in a plate channel as a gravity-drained liquid film on both walls (Nusselt, no
+interfacial shear): film thickness `δ = (3 μl Γ/(ρl (ρl − ρv) g))^{1/3}` for the liquid flow per
+wetted width `Γ = G (1 − x) b/(2ϕ)`, void fraction `1 − 2ϕ δ/b`, never below the homogeneous one
+(buoyancy holds the vapour back in down-flow at low corrugation Froude numbers, Buscher 2021). The
+liquid it holds falls with the flow (`Γ^{1/3}`), the opposite of an upward drift model. A lower
+bound of the liquid holdup (gravity alone, no vapour shear on the film; the film model also leaves
+vapour in the channel as `x → 0`). Upward flow: `upflow`.
+"""
+struct FallingFilm{U <: VoidFraction} <: VoidFraction
+    upflow::U
+end
+FallingFilm(; upflow::VoidFraction = RouhaniAxelsson()) = FallingFilm(upflow)
+
+"Flow context of upward flow without channel geometry (the default of the six-argument forms)."
+const UPFLOW = (dir = 1, b = NaN, ϕ = NaN)
+"""
+    plate_flow(phx, dir) -> NamedTuple
+
+Flow context of a plate heat exchanger's channels for [`void_fraction`](@ref): direction `dir`
+(+1 upward, −1 downward), gap `b` and enlargement factor `ϕ`.
+"""
+plate_flow(phx::PlateHeatExchanger, dir) = (dir = dir, b = phx.b, ϕ = phx.ϕ)
+
+"""
+    corrugation_froude(G, x, ρl, ρv, b) -> Fr
+
+Corrugation Froude number of Buscher (2021): centrifugal over buoyancy force in a cross-corrugated
+channel, `c²/(g R)`, `c` the homogeneous mixture velocity and `R ≈ 2a` the radius of the curved
+flow path (`a` the corrugation depth, here the gap `b`). Below 1 buoyancy dominates.
+"""
+function corrugation_froude(G, x, ρl, ρv, b)
+    c = G * (x / ρv + (1 - x) / ρl)
+    return c^2 / (9.81 * 2b)
+end
+
+void_fraction(m::VoidFraction, x, ρl, ρv, G, σ) = void_fraction(m, x, (ρl, ρv, σ, NaN), G, UPFLOW)
+void_fraction(::Homogeneous, x, sat::Tuple, G, flow) = x / (x + (1 - x) * sat[2] / sat[1])
+void_fraction(::Zivi, x, sat::Tuple, G, flow) = x / (x + (1 - x) * (sat[2] / sat[1])^(2/3))
+function void_fraction(m::RouhaniAxelsson, x, sat::Tuple, G, flow)
+    ρl, ρv, σ = sat[1], sat[2], sat[3]
+    s = m.directional ? sign(flow.dir) : 1
+    drift = 1.18 * (1 - x) * (9.81 * σ * (ρl - ρv))^(1/4) / (G * sqrt(ρl))
+    D = (1 + 0.12 * (1 - x)) * (x / ρv + (1 - x) / ρl) + s * drift
+    s < 0 && (D = max(D, x / ρv + 1e-3 * (1 - x) / ρl))     # down-flow: at most ≈ all vapour
+    return (x / ρv) / D
+end
+function void_fraction(m::FallingFilm, x, sat::Tuple, G, flow)
+    flow.dir < 0 || return void_fraction(m.upflow, x, sat, G, flow)
+    ρl, ρv, μl = sat[1], sat[2], sat[4]
+    Γ = G * (1 - x) * flow.b / (2flow.ϕ)
+    δ = cbrt(3μl * Γ / (ρl * (ρl - ρv) * 9.81))
+    return max(1 - 2flow.ϕ * δ / flow.b, void_fraction(Homogeneous(), x, sat, G, flow))
 end
 
 # 8-point Gauss–Legendre on [0, 1]
@@ -48,36 +117,40 @@ Mean density of a two-phase zone at the pressure `p` whose quality varies linear
 `x2` along it (8-point Gauss–Legendre), void fraction from `model` ([`VoidFraction`](@ref)) at the
 mass flux `G`. Saturated densities at `p` (a blend's glide is not resolved).
 """
-twophase_density(model::VoidFraction, r::AbstractRefrigerant, p, x1, x2, G) =
-    twophase_density(model, saturation_props(model, r, p), x1, x2, G)
+twophase_density(model::VoidFraction, r::AbstractRefrigerant, p, x1, x2, G, flow = UPFLOW) =
+    twophase_density(model, saturation_props(model, r, p), x1, x2, G, flow)
 
 """
-    saturation_props(model::VoidFraction, r, p) -> (ρl, ρv, σ)
+    saturation_props(model::VoidFraction, r, p) -> (ρl, ρv, σ, μl)
 
-Saturated densities at the pressure `p` and the surface tension where the void model needs it
-(Rouhani–Axelsson; zero otherwise): computed once per pressure and passed to
-`twophase_density(model, sat, x1, x2, G)` for every zone at that pressure.
+Saturated densities at the pressure `p`, and the surface tension and liquid viscosity where the void
+model needs them (zero otherwise): computed once per pressure and passed to
+`twophase_density(model, sat, x1, x2, G, flow)` for every zone at that pressure.
 """
-saturation_props(model::VoidFraction, r::AbstractRefrigerant, p) = (ρ_bubble(r, p), ρ_dew(r, p), _void_σ(model, r, p))
+saturation_props(model::VoidFraction, r::AbstractRefrigerant, p) =
+    (ρ_bubble(r, p), ρ_dew(r, p), _void_σ(model, r, p), _void_μ(model, r, p))
 _void_σ(::RouhaniAxelsson, r, p) = surface_tension(r, p)
+_void_σ(m::FallingFilm, r, p) = _void_σ(m.upflow, r, p)
 _void_σ(::VoidFraction, r, p) = zero(p)
+_void_μ(::FallingFilm, r, p) = μ_bubble(r, p)
+_void_μ(::VoidFraction, r, p) = zero(p)
 
-function twophase_density(model::VoidFraction, sat::Tuple, x1, x2, G)
-    ρl, ρv, σ = sat
-    return sum(_GL8_WEIGHTS[i] * _twophase_ρ(model, x1 + (x2 - x1) * _GL8_NODES[i], ρl, ρv, G, σ) for i in 1:8)
+function twophase_density(model::VoidFraction, sat::Tuple, x1, x2, G, flow = UPFLOW)
+    return sum(_GL8_WEIGHTS[i] * _twophase_ρ(model, x1 + (x2 - x1) * _GL8_NODES[i], sat, G, flow) for i in 1:8)
 end
 # homogeneous: closed form, ρ̄ = ln(v₂/v₁)/((x₂ − x₁)(1/ρv − 1/ρl)), v = x/ρv + (1 − x)/ρl (the
 # quadrature misses it by 1 % from x = 0 at evaporating pressures: ρ peaks there)
-function twophase_density(::Homogeneous, sat::Tuple, x1, x2, G)
-    ρl, ρv, _ = sat
+function twophase_density(::Homogeneous, sat::Tuple, x1, x2, G, flow = UPFLOW)
+    ρl, ρv = sat[1], sat[2]
     v1, v2 = x1 / ρv + (1 - x1) / ρl, x2 / ρv + (1 - x2) / ρl
     abs(x2 - x1) < 1e-6 && return 2 / (v1 + v2)
     return log(v2 / v1) / ((x2 - x1) * (1 / ρv - 1 / ρl))
 end
-function _twophase_ρ(model, x, ρl, ρv, G, σ)
-    α = void_fraction(model, x, ρl, ρv, G, σ)
-    return α * ρv + (1 - α) * ρl
+function _twophase_ρ(model, x, sat::Tuple, G, flow)
+    α = void_fraction(model, x, sat, G, flow)
+    return α * sat[2] + (1 - α) * sat[1]
 end
+_twophase_ρ(model, x, ρl, ρv, G, σ) = _twophase_ρ(model, x, (ρl, ρv, σ, NaN), G, UPFLOW)
 
 "Refrigerant-side volume of a plate heat exchanger [m³]: `(np − 1)/2` channels of `b W L` (ports excluded)."
 channel_volume(phx::PlateHeatExchanger) = (phx.np - 1) / 2 * phx.b * phx.W * phx.L
