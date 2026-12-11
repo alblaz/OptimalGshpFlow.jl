@@ -207,6 +207,12 @@ end
 
     # charge as an input (7b): charged to this point's 3 K subcooling, the cycle returns it
     M3 = refrigerant_charge(S, u).total
+    # the inventory is continuous as the outlet turns two-phase (x_out → 0⁺), also at a low mass flux where
+    # Bhagwat–Ghajar's down-flow drift holds vapour stagnant (α(0⁺) ≈ 0.9 in the channels): the port columns
+    # are horizontal (a charge-input cycle at B0/W35 otherwise settled 1.3 K above the 3 K it was charged to)
+    zc0 = OptimalGshpFlow._condenser_zones(cond, xc, pc)
+    ports_mass(xo) = OptimalGshpFlow._condenser_inventory(cond, xc.xd, merge(zc0, (x_out = xo,)), n.pc, n.m / 3, ChargeModel()).hx.ports
+    @test ports_mass(1e-7) ≈ ports_mass(0.0) rtol = 1e-3
     condc = Condenser(refrigerant = r, secondaryfluid = water, plateheatexchanger = cond.plateheatexchanger, Vs = cd.Vs, Qscale = 7641.0)
     Sc(M) = heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15, Tw_in = 303.15,
                            charge = ChargeBalance(refrigerant = r, M = M))
