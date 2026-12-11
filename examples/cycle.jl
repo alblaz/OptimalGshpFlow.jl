@@ -82,8 +82,13 @@ function _cycle_solve(S, u0, alg, abstol, maxiters)
     return (ok = (SciMLBase.successful_retcode(sol)::Bool && all(isfinite, u)), u = u, iterations = Int(sol.stats.nsteps)::Int)
 end
 
-# performance of a closed-cycle solution
-function cycle_point(S, u)
+const BRINE_PUMP = ConstantEfficiencyPump(ηPUMP)
+_pump_issue(s::Symbol) = s === :ok ? String[] : s === :below_min_speed ? ["brine pump below its minimum speed"] :
+                         ["brine pump above its maximum speed"]
+
+# performance of a closed-cycle solution; `pump`: the brine circulator (`Circulator`; default the
+# constant efficiency ηPUMP of the studies; `UPM_GEO`, the catalog pump of examples/circulator.jl)
+function cycle_point(S, u; pump = BRINE_PUMP)
     (; evaporator, compressor, condenser, borehole) = S.components
     r = evaporator.refrigerant
     ph = physical(S, u); n = ph.nodes
@@ -93,9 +98,11 @@ function cycle_point(S, u)
     # heat output from the refrigerant balance: every zone, also the explicit subcooling zone and
     # the flash gas of a cycle whose charge is an input (`condenser_duty` sums the unknowns only)
     Q1, Q2 = n.m * (n.h_dis - n.h_liq), ph.evaporator.Qe + ph.evaporator.Qsup
-    # pumps: brine (borehole + evaporator) and water (condenser side only: the building circuit is
-    # outside the system, as EN 14511), constant efficiency ηPUMP
-    Pb = pump_power(es, bs, BRINE_PROPS)
+    # pumps: brine (borehole + evaporator, `pump` at their total pressure drop) and water (condenser
+    # side only: the building circuit is outside the system, as EN 14511), constant efficiency ηPUMP
+    Δpb = pressure_drop(es, BRINE_PROPS) + pressure_drop(bs, BRINE_PROPS)
+    bp = circulator_power(pump, bs.Vs, Δpb, BRINE_PROPS.ρ((n.T_cold + n.T_warm) / 2))
+    Pb = bp.P1
     Pw = pumping_power(condenser, port_values(S, u, :condenser), ηPUMP)
     P = Pb + Pw
     # condenser outlet: subcooling [K] (> 0) and flash-gas quality (charge as an input)
@@ -104,8 +111,8 @@ function cycle_point(S, u)
     x_out = max(zero(sub), (n.h_liq - hb) / (h_dew(r, n.pc) - hb))
     return (Te = T_dew(r, n.p_suc), ΔTsup = n.T_suc - T_dew(r, n.p_suc), ΔTsub = sub, x_out = x_out, T_bubble = T_bubble(r, n.pc), T_dew = T_dew(r, n.pc), Tdis = vapour_T_ph(r, n.pc, n.h_dis),
             Tw_out = n.Tw_out, Ts_out = n.T_cold, m = n.m, Q1 = Q1, Q2 = Q2, W = W, Pbrine = Pb, Pwater = Pw, Ppump = P,
-            COP1 = Q1 / (W + P),
-            issues = String[i.message for i in validity_issues(S, u)])
+            COP1 = Q1 / (W + P), pump_setting = bp.setting,
+            issues = [String[i.message for i in validity_issues(S, u)]; _pump_issue(bp.status)])
 end
 
 # open cycle (the study) at the same point, condenser convention `conv`

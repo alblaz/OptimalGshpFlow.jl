@@ -48,6 +48,7 @@ include("evaporator_formulations.jl")
 include("models.jl")
 include("compressor.jl")
 include("pressuredrop.jl")
+include("pump.jl")
 include("refrigerant_pressuredrop.jl")
 include("condensation.jl")
 include("ground.jl")
@@ -59,6 +60,9 @@ include("components/condenser.jl")
 include("components/valve.jl")
 include("components/charge.jl")
 include("components/heatpump.jl")
+
+# from "pump.jl"
+export Circulator, ConstantEfficiencyPump, CatalogCirculator, circulator_power, read_circulator
 
 # from "charge.jl"
 export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, void_fraction, twophase_density, channel_volume
