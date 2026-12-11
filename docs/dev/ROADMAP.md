@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/plate-void-fraction, in progress).
+Last updated: 2026-12-11 (feature/plate-void-fraction, 7d).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
