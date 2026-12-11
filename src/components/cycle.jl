@@ -121,7 +121,7 @@ Semi-empirical scroll compressor (after Winandy et al. 2002, Lemort et al. 2009)
   through a fixed area, independent of the speed: a larger share at low speed).
 
 Defaults: fit to the R290 hermetic scroll Copeland ZB12KCU-TFMN (5.8 m³/h; manufacturer data
-tabulated by Byström & Claesson, KTH, condensing 30–60 °C, evaporating −25…10 °C, 10 K superheat):
+tabulated by Byström (KTH bachelor thesis 2018, supervisor Claesson; from Emerson Select 8), condensing 30–60 °C, evaporating −25…10 °C, 10 K superheat):
 rms 0.005 in the overall efficiency, 0.011 in η_vol (≤ 0.014 for evaporation ≥ −15 °C), 0.34 K in
 the discharge temperature. `W0` scales with the displacement. Any refrigerant: the built-in-volume
 state is a `(T, v)` evaluation for a `ClapeyronRefrigerant`, a Newton in `(p, T)` on the property

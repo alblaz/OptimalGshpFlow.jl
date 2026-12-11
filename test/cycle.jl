@@ -94,8 +94,8 @@
     @test 2.5 * 0.038^(5/4) * 0.6 * sqrt(min_room_area(0.3)) ≈ 0.3
 end
 
-# Scroll compressor (semi-empirical, own displacement): the fit to the ZB12KCU data (Byström &
-# Claesson, KTH: Copeland R290 scroll, 5.8 m³/h, 10 K superheat), the generic built-in-volume state,
+# Scroll compressor (semi-empirical, own displacement): the fit to the ZB12KCU data (Byström, KTH
+# 2018, from Emerson Select 8: Copeland R290 scroll, 5.8 m³/h, 10 K superheat), the generic built-in-volume state,
 # and a closed cycle in which the compressor sets the mass flow (spline R290: cheap to compile)
 @testset "scroll compressor" begin
     sc = ScrollCompressor(Vs = 5.8 / 3600)
