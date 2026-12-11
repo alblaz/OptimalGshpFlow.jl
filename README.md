@@ -8,7 +8,7 @@ valve, borehole) to find the optimal brine flow. Development status and decision
 
 ## Data sources
 
-The package uses open data and cited literature; the source documents are not distributed.
+The package uses open data and cited literature.
 
 | Data | Source | Terms |
 |---|---|---|
