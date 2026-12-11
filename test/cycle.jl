@@ -115,23 +115,24 @@
     @test 2.5 * 0.038^(5/4) * 0.6 * sqrt(min_room_area(0.3)) ≈ 0.3
 end
 
-# Scroll compressor (semi-empirical, own displacement): the fit to the ZB12KCU data (Byström, KTH
-# 2018, from Emerson Select 8: Copeland R290 scroll, 5.8 m³/h, 10 K superheat), the generic built-in-volume state,
+# Scroll compressor (semi-empirical, own displacement): the generic parameters (Cuevas et al. 2010),
+# the generic built-in-volume state,
 # and a closed cycle in which the compressor sets the mass flow (spline R290: cheap to compile)
 @testset "scroll compressor" begin
-    sc = ScrollCompressor(Vs = 5.8 / 3600)
+    sc = ScrollCompressor(Vs = 5.8 / 3600)              # generic (Cuevas et al. 2010), at a small heat pump's size
     r = SPL_R290
-    # (condensing, evaporating °C) => (overall efficiency, volumetric efficiency, discharge °C)
-    data = ((40, -5) => (0.6747, 0.9595, 65.2), (50, -15) => (0.6070, 0.9057, 88.0), (30, 5) => (0.5691, 0.9994, 52.7))
-    for ((t1, t2), (ηK, ηS, td)) in data
-        pe, pc = OptimalGshpFlow._p_dew(r, 273.15 + t2), OptimalGshpFlow._p_dew(r, 273.15 + t1)
-        Tsu = 273.15 + t2 + 10
+    # the volumetric efficiency of Cuevas et al.: ≈ 1 at a pressure ratio of 1.3, 0.83 at 9.7
+    @test isapprox(volumetric_efficiency(sc, 1e5, 9.7e5), 0.83; rtol = 1e-12) && volumetric_efficiency(sc, 1e5, 1.3e5) > 0.99
+    # resized: the constant loss with the displacement, the rest kept, same type
+    big = with_displacement(sc, 2 * sc.Vs)
+    @test big.W0 ≈ 2 * sc.W0 && big.rv == sc.rv && typeof(big) == typeof(sc)
+    @test sc.W0 ≈ 223.0 * 5.8 / 28.8
+    # overall efficiency and discharge at a heat-pump point (dew −5 / 40 °C, 10 K superheat): plausible
+    let pe = OptimalGshpFlow._p_dew(r, 268.15), pc = OptimalGshpFlow._p_dew(r, 313.15), Tsu = 278.15
         m = compressor_mass_flow(sc, r, pe, Tsu, 0.0, pc)
         st = compressor_state(sc, r, pe, Tsu, 0.0, pc, m)
-        Δh_is = vapour_h_ps(r, pc, s_pT(r, pe, Tsu; phase = :vapor)) - st.h_in
-        @test m * Δh_is / st.W ≈ ηK atol = 0.012
-        @test m / (ρ_pT(r, pe, Tsu; phase = :vapor) * sc.Vs) ≈ ηS atol = 0.015
-        @test vapour_T_ph(r, pc, st.h_out) ≈ 273.15 + td atol = 1.0
+        ηK = m * (vapour_h_ps(r, pc, s_pT(r, pe, Tsu; phase = :vapor)) - st.h_in) / st.W
+        @test 0.6 < ηK < 0.75 && 330 < vapour_T_ph(r, pc, st.h_out) < 350
     end
     # speed (Dardenne et al. 2015): leakage independent of the speed, torque loss ∝ speed
     let pe = OptimalGshpFlow._p_dew(r, 268.15), pc = OptimalGshpFlow._p_dew(r, 308.15), half = with_speed(sc, 0.5)

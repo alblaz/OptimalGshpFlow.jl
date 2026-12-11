@@ -47,14 +47,20 @@ end
 # heat output of the condenser: desuperheating + condensation (+ subcooling, if the zone exists)
 condenser_duty(x) = x.Qd + x.Qc + (haskey(x, :Qs) ? x.Qs : zero(x.Qc))
 
-# scroll compressor of the machine (semi-empirical, `ScrollCompressor`, fitted to the R290 scroll
-# ZB12KCU): displacement such that its volume flow at the design point (dew 0 °C, 3.5 K superheat,
-# condensing at TCOND) is the machine's `Vref`, so that it delivers the design mass flow there
-function scroll_model(r; design = refrigerant_design(r))
+# scroll compressor of the machine (semi-empirical, `ScrollCompressor`): `base` its parameters
+# (default the generic ones, Cuevas et al. 2010; a compressor of the private data, e.g.
+# `load_data(:compressor, name)`), resized (`with_displacement`) so that its volume flow at the
+# design point (dew 0 °C, 3.5 K superheat, condensing at TCOND) is the machine's `Vref`: it delivers
+# the design mass flow there
+const SCROLL_BASE = ScrollCompressor(Vs = 1.0)
+function scroll_model(r; design = refrigerant_design(r), base = SCROLL_BASE)
     pe, pc = OptimalGshpFlow._p_dew(r, DESIGN.Te), OptimalGshpFlow._p_dew(r, TCOND)
-    ηv = volumetric_efficiency(ScrollCompressor(Vs = 1.0), pe, pc)
-    return ScrollCompressor(Vs = design.Vref / ηv)
+    ηv = volumetric_efficiency(base, pe, pc)
+    return with_displacement(base, design.Vref / ηv)
 end
+# the same compressor with a drive efficiency (frequency converter)
+with_drive(sc::ScrollCompressor, η) = ScrollCompressor(; Vs = sc.Vs, rv = sc.rv, α = sc.α, W0 = sc.W0, c_leak = sc.c_leak,
+                                                      n_leak = sc.n_leak, ξ = sc.ξ, speed = sc.speed, η_drive = η)
 
 cycle_guess(S, Tb) = heatpump_guess(S; Te = Tb - 8, Tc = TCOND, T_cold = Tb - 6, T_warm = Tb - 2, Tw_out = TW_OUT)
 

@@ -112,7 +112,7 @@ export ComponentSystem, residual!, initial_guess, physical, port_values, validit
 export Evaporator, BoreholeHX, default_formulation, default_Te_min, nominal_duty, evaporator_solution, borehole_solution
 export Condenser, condenser_zones, condenser_profiles, condenser_design, vapour_T_ph
 export CyclePorts, Compressor, compression_state, vapour_h_ps, heatpump_cycle, heatpump_guess
-export CompressorModel, ConstantEfficiency, ScrollCompressor, compressor_state, compressor_mass_flow, volumetric_efficiency, with_speed
+export CompressorModel, ConstantEfficiency, ScrollCompressor, compressor_state, compressor_mass_flow, volumetric_efficiency, with_speed, with_displacement
 export MassFlowMode, ImposedMassFlow, PortMassFlow, with_mass_flow
 export SuperheatMode, FixedSuperheat, ValveSuperheat, with_superheat
 export ExpansionValve, ExpansionValveModel, ThermostaticValve, ElectronicValve, valve_mass_flow, valve_state,

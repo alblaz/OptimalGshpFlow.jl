@@ -202,8 +202,8 @@ end
 
 Refrigerant dissolved in the compressor oil: oil volume `V_oil` [m³] and density `ρ_oil`, mass
 fraction `w` of refrigerant in the oil–refrigerant mixture (dissolved mass `m_oil w/(1 − w)`).
-Default `w`: ≈ 10 % of R290 in POE VG68 sampled in running scroll compressors (Copeland's R290
-scrolls use POE); 11 % in a rotary-compressor study, 5–60 % over the literature (oil, pressure and
+Default `w`: ≈ 10 % of R290 in POE VG68 sampled in running scroll compressors (R290
+scrolls commonly use POE); 11 % in a rotary-compressor study, 5–60 % over the literature (oil, pressure and
 sump temperature): the least certain term of the inventory. `V_oil`: a small scroll (≈ 1 L).
 """
 Base.@kwdef struct OilCharge{T <: Real}
