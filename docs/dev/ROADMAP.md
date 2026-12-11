@@ -2228,5 +2228,9 @@ make it the default of `ChargeModel`; (2) seasons per void model (`charge_input.
 `charge_voids()`, `charge_part_load`): calling `charge_part_load` inside `open(io -> …)` hangs
 inference (`_limit_type_size`): run each season as its own top-level call (as `void_season!` in the
 session: `design_charge(r; void)`, `part_load_season(r; charge, void, ignore = CHARGE_IGNORE, Qd)`);
-reference seasons (generic scroll): saturated 149 s, fixed 3 K 115 s; (3) charge curve and Tb study
+reference seasons (generic scroll): saturated 149 s, fixed 3 K 115 s; first results (SCOP inverter /
+on/off, generic scroll): saturated 5.984 / 4.769, fixed 3 K +0.90 / +0.81 %, charge 400 g RA upward (7b)
+−7.97 / +0.76 % (flash gas 4935 h), charge 273 g RA with the flow direction −0.05 / +0.75 % (mild flash
+gas 2790 h, mean subcooling 0.16 K): the 7b penalty disappears once the condenser's drift points
+down; still to run: falling film, homogeneous, Bhagwat–Ghajar; (3) charge curve and Tb study
 per model; (4) this section's results, PR. #101 (D4) is merged: merge main into the branch.
