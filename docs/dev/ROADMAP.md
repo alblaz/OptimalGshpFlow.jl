@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/generic-scroll).
+Last updated: 2026-12-11 (feature/plate-void-fraction, 7d).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -2199,3 +2199,69 @@ Examples: `scroll_model(r; base = SCROLL_BASE)` resizes any scroll to the machin
 `part_load_season(…; scroll)` (on/off without, inverter with the drive efficiency: `with_drive`).
 Tests: the generic scroll (Cuevas' volumetric efficiency, `with_displacement`, a plausible overall
 efficiency); the private fit's three manufacturer points only where present.
+
+## `feature/plate-void-fraction` (7d, 2026-12-11)
+Question: 7b's inverter result (charge as an input: Rouhani–Axelsson −7.7 % SCOP, homogeneous
++0.7 %) rests on the void fraction at low mass flux. Finding: 7b applied Rouhani–Axelsson's
+*upward* drift to the *down-flow* condenser; in down-flow buoyancy holds the vapour back, and the
+condenser's rising holdup at low speed (176 → 223 g) was an artefact. User decisions: (1) Bhagwat &
+Ghajar (2014) as the new default (direction-aware, any inclination); (2) Rouhani–Axelsson with the
+drift sign of the flow direction and (3) a falling-film model as cross-checks; (4) BG as published,
+a plate variant as a cross-check.
+Literature: Buscher 2021 (Exp. Therm. Fluid Sci. 126, 110380): corrugation Froude number
+Fr = c²/(g 2a): Fr > 1 swirl dominates, homogeneous up to α_hom 0.7; Fr < 1 buoyancy and flow
+direction matter. Our condenser Fr ≈ 0.2 (x 0.5) – 0.65 (x 0.9) at design, lower at part load;
+evaporator Fr ≈ 5. Asano et al. (neutron radiography, plate exchangers, up-flow): void below
+homogeneous. Dickes et al. 2017 (ECOS, ORC BPHEs, measured charge): Hughmark best,
+homogeneous/Zivi lowest. Will, Schnabel & Köhler GL2022/GL2024 (R290 BPHE charge; paywalled).
+Code: `void_fraction(model, x, sat, G, flow)`, `sat = (ρl, ρv, σ, μl)` (`saturation_props`),
+`flow = (dir, b, ϕ, Dh)` (`plate_flow`: Dh = 2b; `line_flow`: Dh = D; `UPFLOW`); evaporator up-flow,
+condenser down-flow, lines up-flow. `RouhaniAxelsson(; directional = false)`; `FallingFilm(; upflow)`
+(Nusselt film, never below homogeneous: at R290's density ratio it reduces to homogeneous in
+down-flow); `corrugation_froude`. `BhagwatGhajar(; Re_t = 1000)` (Int. J. Multiphase Flow 59,
+186–205, Eqs. 1, 8–20; the default of `ChargeModel`, `refrigerant_charge` and the examples): θ from
+the flow direction (±90°), C₁ 0.4 for a plate gap, 0.2 for pipes; implicit in α (bracket, then two
+Newton steps: exact AD derivatives). `Re_t`: the Reynolds scale of C_o's laminar–turbulent blend
+(1000 in the paper); `Re_t = 200` a plate variant (assumption: chevron channels mix from Re
+100–400, no parabolic profile).
+BG in our plates: Re_tp ≈ 10³ (G 5–15, Dh 4 mm), in the blend, C_o 1.3–2 (laminar pipe profile).
+Up-flow (evaporator) far below homogeneous (0 °C, G 5, x 0.1/0.5/0.9: 0.32/0.75/0.93 against
+0.85/0.98/1.00), against Buscher's Fr > 1 (≈ homogeneous); down-flow (condenser, 40 °C, G 5): above
+homogeneous at low quality (0.83 against 0.63 at x 0.1), slightly below above x ≈ 0.3 (0.90 against
+0.94 at 0.5). α rises with G in down-flow (C_o falls with Re faster than the drift fades).
+Season bug fixed: `speed_for`'s first Newton step went far below the minimum speed (0.04 from 1 at
+15 °C); with the charge as an input the cycle did not solve there and the 15–16 °C inverter bins
+(≈ 670 h) were lost. Now kept within `SPEED_RANGE`; the saturated reference unchanged, every season
+38/38 bins (the earlier handoff figures may have lacked them).
+Inventory bug fixed (test first): the plate ports took the channels' flow direction. In down-flow at
+low G a drift model holds vapour stagnant as `x → 0⁺` (BG: α(0⁺) ≈ 0.89 at G 5.3, |U_gm| > C_o U_m;
+physical in the channels, a drained film like `FallingFilm`'s 0.90), so the outlet port jumped from
+liquid to 89 % vapour as the outlet turned two-phase: the charge-input cycle at the BG design charge
+settled at 4.33 K instead of 3 K. The port columns are horizontal (`port_flow`: dir 0, Dh the port
+diameter, the mass flux at the port mouth); every model now returns its 3 K at the design charge.
+Results (after both fixes): design charge (3 K at B0/W35) and season SCOP (generic scroll,
+Stockholm bins, perfect superheat control) against saturated liquid (inverter 5.984, on/off 4.769):
+
+| case | charge g | inverter | on/off | flash gas h (inv.) | mean ΔTsub K (inv./on-off) |
+|---|---|---|---|---|---|
+| fixed ΔTsub 3 K | – | +0.90 % | +0.81 % | 0 | 3.00 / 3.00 |
+| Bhagwat–Ghajar | 299 | −0.99 % | +0.68 % | 3829 | 0.15 / 2.36 |
+| BG plate, Re_t 200 | 280 | +0.22 % | +0.67 % | 2402 | 0.41 / 2.35 |
+| RA upward (7b) | 399 | −6.89 % | +0.76 % | 4920 | 0.00 / 2.76 |
+| RA flow direction | 271 | −0.65 % | +0.75 % | 4048 | 0.12 / 2.67 |
+| falling film (RA up in the evaporator) | 287 | −0.71 % | +0.73 % | 3820 | 0.14 / 2.61 |
+| homogeneous | 282 | +0.76 % | +0.85 % | 0 | 1.51 / 3.19 |
+
+Closed-cycle optimum (`tb_case`, nominal speed) at Tb 8 / 0 / −5 °C, COP1* against saturated:
+fixed 3 K +0.96 / +0.93 / +0.94 %; every design charge +0.55 … +0.89 / +0.89 … +0.95 / +0.88 …
++1.00 % (subcooling 1.6–2.7 / 2.8–3.1 / 2.7–3.3 K): at full speed the void model hardly matters.
+Charge curve at B0/W35 (COP1 against the design charge's, 0.6 … 1.6 ×): all models alike, flash gas
+below 0.9 × (−1.2 … −3.0 % at 0.9, −4 … −9 % at 0.8), the optimum at ≈ 1.1 × (+0.3 %), −0.6 … −1.3 %
+at 1.3 × (RA upward −9 %, no cycle from 1.4 ×: its condenser floods), −5 … −9 % at 1.6 ×.
+Conclusion: 7b's −6.9 % inverter penalty comes from the upward drift in the down-flow condenser.
+With every direction-aware model the critically charged unit is within −1.0 … +0.8 % of saturated
+liquid (inverter) and +0.7 … +0.9 % (on/off); design charge 271–299 g (399 g with 7b's model). The
+spread follows the evaporator's holdup at part load (models that hold more liquid there at low G
+leave the condenser short: flash gas). BG as published (laminar C_o in the evaporator) is the most
+pessimistic of them; its plate variant is close to homogeneous.
+Tests: Bhagwat–Ghajar (direction, equal densities, AD), the plate variant, the inventory continuous as the outlet turns two-phase; `@inferred` on the default.

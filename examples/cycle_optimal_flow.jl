@@ -44,7 +44,7 @@ function study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = ref
                         condensation = LongoJH(), bh = BOREHOLE, evaporator_phx = PHX, condenser_phx = CPHX,
                         ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, log = devnull,
                         brine_htc = BRINE_HTC, water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs, valve = nothing,
-                        ignore = (), charge = nothing, void = RouhaniAxelsson(), pump = BRINE_PUMP)
+                        ignore = (), charge = nothing, void = BhagwatGhajar(), pump = BRINE_PUMP)
     hp(Vf, Tb) = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = water_inlet(Tw_in, Tb), design = design, condensation = condensation, bh = bh,
                                evaporator_phx = evaporator_phx, condenser_phx = condenser_phx, ΔTsup = ΔTsup,
                                compressor_model = compressor_model, ΔTsub = ΔTsub, brine_htc = brine_htc, water_htc = water_htc,

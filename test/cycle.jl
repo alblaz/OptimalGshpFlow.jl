@@ -79,8 +79,42 @@
         @test twophase_density(m, r, pev, 0.0, 1.0, 15.0) ≈ mid(m, 0.0, 1.0) rtol = 1e-3       # quadrature 3e-4 (Zivi)
         @test twophase_density(m, r, pev, 0.25, 0.25, 15.0) ≈ mid(m, 0.25, 0.25) rtol = 1e-8
     end
+    # flow direction (plate channel, b 2 mm, ϕ 1.24): directional drift and the falling film in down-flow
+    μl = μ_bubble(r, pev)
+    sat = (ρl, ρv, σ, μl)
+    up, down = (dir = 1, b = 0.002, ϕ = 1.24), (dir = -1, b = 0.002, ϕ = 1.24)
+    RAd = RouhaniAxelsson(directional = true)
+    αh = void_fraction(Homogeneous(), 0.4, sat, 5.0, down)
+    @test void_fraction(RAd, 0.4, sat, 5.0, down) > void_fraction(RAd, 0.4, sat, 5.0, up)
+    @test void_fraction(RAd, 0.4, sat, 5.0, up) ≈ void_fraction(RouhaniAxelsson(), 0.4, ρl, ρv, 5.0, σ)       # up-flow: as before
+    @test void_fraction(RAd, 0.4, sat, 5.0, down) < 1 && isapprox(void_fraction(RAd, 0.4, sat, 1e7, down), void_fraction(RAd, 0.4, sat, 1e7, up); rtol = 1e-5)
+    ff = FallingFilm()
+    @test void_fraction(ff, 0.4, sat, 5.0, down) ≥ αh && void_fraction(ff, 0.4, sat, 5.0, up) == void_fraction(RouhaniAxelsson(), 0.4, sat, 5.0, up)
+    # at R290's density ratio the homogeneous void fraction exceeds the gravity film's (vapour drag carries the
+    # liquid faster than gravity alone): homogeneous; a film where it holds less liquid (dense vapour):
+    # thinner at low flow
+    @test void_fraction(ff, 0.6, sat, 5.0, down) == void_fraction(Homogeneous(), 0.6, sat, 5.0, down)
+    dense = (500.0, 150.0, σ, μl)
+    @test void_fraction(ff, 0.6, dense, 5.0, down) > void_fraction(Homogeneous(), 0.6, dense, 5.0, down)
+    @test 1 - void_fraction(ff, 0.6, dense, 2.0, down) < 1 - void_fraction(ff, 0.6, dense, 8.0, down)
+    # Bhagwat–Ghajar (2014): direction-aware drift, x at equal densities (their Section 4.3), α(G) exact for AD
+    BG = BhagwatGhajar()
+    upB, downB = (up..., Dh = 0.004), (down..., Dh = 0.004)
+    αu, αd = void_fraction(BG, 0.4, sat, 5.0, upB), void_fraction(BG, 0.4, sat, 5.0, downB)
+    # the drift holds the vapour back in down-flow; the laminar distribution parameter (C_o → 2 below Re_tp ≈ 10³)
+    # keeps both below homogeneous at G = 5
+    @test void_fraction(BG, 0.0, sat, 5.0, upB) == 0 && 0 < αu < αd < αh
+    @test void_fraction(BG, 0.4, (500.0, 500.0, σ, μl), 5.0, downB) ≈ 0.4 rtol = 1e-10
+    @test void_fraction(BhagwatGhajar(Re_t = 200), 0.4, sat, 5.0, upB) > αu     # plate variant: turbulent C_o earlier
+    @test isapprox(void_fraction(BG, 0.4, sat, 1e4, downB), void_fraction(BG, 0.4, sat, 1e4, upB); rtol = 0.01)   # no drift at high G
+    fd = (void_fraction(BG, 0.4, sat, 5.0 + 1e-5, downB) - void_fraction(BG, 0.4, sat, 5.0 - 1e-5, downB)) / 2e-5
+    @test isapprox(dderivative(G -> void_fraction(BG, 0.4, sat, G, downB), 5.0), fd; rtol = 1e-5)
+    @test corrugation_froude(5.0, 0.5, ρl, ρv, 0.002) ≈ (5.0 * (0.5 / ρv + 0.5 / ρl))^2 / (9.81 * 0.004)
     phx = evap.plateheatexchanger
     @test channel_volume(phx) ≈ (phx.np - 1) / 2 * phx.b * phx.W * phx.L
+    @test refrigerant_charge(S, u; void = RAd).condenser.condensation < refrigerant_charge(S, u; void = RouhaniAxelsson()).condenser.condensation
+    @test refrigerant_charge(S, u).total == @inferred(refrigerant_charge(S, u; void = BG)).total   # the default
+    @test refrigerant_charge(S, u; void = ff).condenser.condensation ≤ refrigerant_charge(S, u; void = Homogeneous()).condenser.condensation
     c = [@inferred(refrigerant_charge(S, u; void = m)) for m in (Homogeneous(), RouhaniAxelsson())]
     @test c[1].total < refrigerant_charge(S, u; void = Zivi()).total < c[2].total
     cR = c[2]
@@ -173,6 +207,12 @@ end
 
     # charge as an input (7b): charged to this point's 3 K subcooling, the cycle returns it
     M3 = refrigerant_charge(S, u).total
+    # the inventory is continuous as the outlet turns two-phase (x_out → 0⁺), also at a low mass flux where
+    # Bhagwat–Ghajar's down-flow drift holds vapour stagnant (α(0⁺) ≈ 0.9 in the channels): the port columns
+    # are horizontal (a charge-input cycle at B0/W35 otherwise settled 1.3 K above the 3 K it was charged to)
+    zc0 = OptimalGshpFlow._condenser_zones(cond, xc, pc)
+    ports_mass(xo) = OptimalGshpFlow._condenser_inventory(cond, xc.xd, merge(zc0, (x_out = xo,)), n.pc, n.m / 3, ChargeModel()).hx.ports
+    @test ports_mass(1e-7) ≈ ports_mass(0.0) rtol = 1e-3
     condc = Condenser(refrigerant = r, secondaryfluid = water, plateheatexchanger = cond.plateheatexchanger, Vs = cd.Vs, Qscale = 7641.0)
     Sc(M) = heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15, Tw_in = 303.15,
                            charge = ChargeBalance(refrigerant = r, M = M))
