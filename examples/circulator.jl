@@ -2,9 +2,10 @@
 performance curves of a speed-controlled circulator of the class built into ground-source heat
 pumps, with its speed range, instead of a constant wire-to-water efficiency (ηPUMP = 0.3).
 
-- Pump: Grundfos UPM GEO 25-85 (examples/data/upm_geo_25_85.csv: the eight curves of the data
-  sheet, PWM 5 % = maximum … 88 % = minimum speed, digitised from the PDF's vector graphics;
-  `CatalogCirculator`, `circulator_power`). In this loop it runs from ≈ 0.17 × the design brine
+- Pump: `GenericCirculator()` (no manufacturer data: affinity laws, efficiency from the EU
+  Ecodesign EEI, 0.23); with the private data (`has_data(:circulator, "upm_geo_25_85")`, see
+  `data_dir`) also the catalog Grundfos UPM GEO 25-85 (eight curves of its data sheet, digitised).
+  In this loop the catalog pump runs from ≈ 0.17 × the design brine
   flow (minimum speed: the loop needs less head than the pump gives) to ≈ 1.1 × (maximum curve);
   points outside are invalid ("brine pump below/above its minimum/maximum speed").
 - Wire-to-water efficiency along the loop's system curve: 0.39 at the design flow, 0.29 at 0.5 ×,
@@ -17,12 +18,14 @@ pumps, with its speed range, instead of a constant wire-to-water efficiency (ηP
 Usage:
     include("examples/circulator.jl")
     r290 = ClapeyronRefrigerant("R290")
-    tb = circulator_tb(r290); report_circulator_tb(tb)
+    tb = circulator_tb(r290); report_circulator_tb(tb)      # + the catalog pump with the private data
     pl = circulator_part_load(r290; log = stdout); report_circulator_part_load(pl)
 =#
 include(joinpath(@__DIR__, "part_load.jl"))
 
-const UPM_GEO = read_circulator(joinpath(@__DIR__, "data", "upm_geo_25_85.csv"); name = "UPM GEO 25-85")
+const GENERIC_PUMP = GenericCirculator()
+# the catalog pump only from the private data (nothing when absent)
+const CATALOG_PUMPS = has_data(:circulator, "upm_geo_25_85") ? ["UPM GEO 25-85" => load_data(:circulator, "upm_geo_25_85")] : Pair{String, CatalogCirculator{Float64}}[]
 const PUMP_FLOWS = [0.15:0.05:0.5; 0.6:0.1:1.2]
 const PUMP_TBS = 273.15 .+ (8.0, 0.0, -5.0)
 
@@ -34,7 +37,8 @@ function tb_pump_case(r, name, pump; Tbs = PUMP_TBS)
              at_bound = c.COP1.at_bound) for c in res]
 end
 circulator_tb(r; Tbs = PUMP_TBS) =
-    [tb_pump_case(r, "η 0.3", BRINE_PUMP; Tbs = Tbs); tb_pump_case(r, "UPM GEO 25-85", UPM_GEO; Tbs = Tbs)]
+    reduce(vcat, [[tb_pump_case(r, "η 0.3", BRINE_PUMP; Tbs = Tbs), tb_pump_case(r, "generic EEI 0.23", GENERIC_PUMP; Tbs = Tbs)];
+                  [tb_pump_case(r, name, p; Tbs = Tbs) for (name, p) in CATALOG_PUMPS]])
 
 function report_circulator_tb(rows)
     @printf("%-14s %5s | %5s %6s %6s %7s\n", "pump", "Tb", "Vf*", "COP1*", "P_b W", "setting")
@@ -56,9 +60,14 @@ function circulator_part_load(r; log = devnull, bins = read_bins(), modes = (:in
     p0 = part_load_season(r; bins = bins, modes = modes, log = log)
     _log(log, r.name, ": η 0.3, flows ≥ 0.15")
     p1 = part_load_season(r; bins = bins, modes = modes, flows = PUMP_FLOWS, Qd = p0.Qd, log = log)
-    _log(log, r.name, ": UPM GEO 25-85, flows ≥ 0.15")
-    p2 = part_load_season(r; bins = bins, modes = modes, flows = PUMP_FLOWS, pump = UPM_GEO, Qd = p0.Qd, log = log)
-    return ["η 0.3, flows ≥ 0.3" => p0, "η 0.3, flows ≥ 0.15" => p1, "UPM GEO 25-85" => p2]
+    _log(log, r.name, ": generic EEI 0.23, flows ≥ 0.15")
+    p2 = part_load_season(r; bins = bins, modes = modes, flows = PUMP_FLOWS, pump = GENERIC_PUMP, Qd = p0.Qd, log = log)
+    out = Pair{String, Any}["η 0.3, flows ≥ 0.3" => p0, "η 0.3, flows ≥ 0.15" => p1, "generic EEI 0.23" => p2]
+    for (name, p) in CATALOG_PUMPS                  # private data only
+        _log(log, r.name, ": ", name, ", flows ≥ 0.15")
+        push!(out, name => part_load_season(r; bins = bins, modes = modes, flows = PUMP_FLOWS, pump = p, Qd = p0.Qd, log = log))
+    end
+    return out
 end
 
 function report_circulator_part_load(res; every = 4)

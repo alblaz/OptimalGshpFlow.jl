@@ -1,0 +1,18 @@
+# Environment of the examples (studies and figures): from the repository root,
+#   julia --project=examples -e 'using Pkg; Pkg.instantiate()'
+# The package itself by relative path ([sources], Julia ≥ 1.11; on 1.10:
+#   Pkg.develop(path = ".") with examples active).
+[deps]
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+CoolProp = "e084ae63-2819-5025-826e-f8e611a84251"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
+OptimalGshpFlow = "88581aa8-69bd-4e14-9c01-72c63c9c89a0"
+Parameters = "d96e819e-fc66-5662-9728-84c9c7592b0a"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+
+[sources]
+OptimalGshpFlow = {path = ".."}
