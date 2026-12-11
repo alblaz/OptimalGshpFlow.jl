@@ -10,12 +10,14 @@
             @test_throws ArgumentError load_data(:valve, "y")                     # only the registered models
         end
     end
-    if has_data(:circulator, "upm_geo_25_85")
-        upm = load_data(:circulator, "upm_geo_25_85")
+    # every circulator of the private data: its catalog points reproduced
+    names = data_names(:circulator)
+    isempty(names) && @info "private data: no circulators in $(data_dir()), their tests skipped"
+    for n in names
+        c = load_data(:circulator, n)
         ρ = 998.0
-        q, h, w = upm.Q[3][5], upm.H[3][5], upm.P1[3][5]
-        @test length(upm.Q) == 8 && isapprox(circulator_power(upm, q / 3600, h * ρ * 9.81, ρ).P1, w; rtol = 1e-9)
-    else
-        @info "private data: no upm_geo_25_85 circulator in $(data_dir()), its test skipped"
+        k = length(c.Q) ÷ 2 + 1
+        q, h, w = c.Q[k][2], c.H[k][2], c.P1[k][2]
+        @test isapprox(circulator_power(c, q / 3600, h * ρ * 9.81, ρ).P1, w; rtol = 1e-9)
     end
 end

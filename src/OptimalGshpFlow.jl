@@ -65,7 +65,7 @@ include("components/heatpump.jl")
 
 # from "pump.jl"
 export Circulator, ConstantEfficiencyPump, CatalogCirculator, GenericCirculator, circulator_power, read_circulator, circulator_eei
-export data_dir, has_data, load_data
+export data_dir, has_data, load_data, data_names
 
 # from "charge.jl"
 export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, void_fraction, twophase_density, channel_volume

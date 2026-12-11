@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (docs/data-sources).
+Last updated: 2026-12-11 (feature/private-data).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -80,6 +80,7 @@ unconstrained solvers can be used.
 | 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | merged (#96) |
 | 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | merged (#97) |
 | D1 | `docs/data-sources` | data policy and the README's data-sources section | PR |
+| D2 | `feature/private-data` | private data (`data_dir`, `data_names`, `has_data`, `load_data`), `GenericCirculator` (EU Ecodesign EEI), catalog curves out of the repository, `examples/Project.toml`; next: valves (D3), compressor (D4) | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -2127,3 +2128,24 @@ data, check its terms; commit only open data and cited factual values; never doc
 text; no extraction from manufacturer databases. Manufacturer-derived parameters go to private
 data (`feature/private-data`), with generic defaults in the package. The details of private
 sources are kept with the private data, not in the repository.
+
+## `feature/private-data` (D2, 2026-12-11)
+User decisions: manufacturer-derived parameters out of the repository (history left as is), all of
+them (circulator, valves, compressor), private data under `ENV["OPTIMALGSHPFLOW_DATA"]` (default
+`~/.optimalgshpflow/data`), generic models that need no manufacturer data; few details on private
+sources in the public repository (they are documented in the private directory).
+Library: `src/data.jl` (`data_dir`, `data_names`, `has_data`, `load_data`: circulator CSVs, valve
+and compressor TOML tables; only registered model types are built from a file; stdlib TOML).
+`GenericCirculator(; H0, Qmax, n_min, P0, EEI)`: affinity laws on `H = H0 (1 − (Q/Qmax)²)`,
+`P1 = P0 + ρ g Q H / η`, `η = η_max (1 − (q/q_b − 1)²)` at `q = Q/(n Qmax)`, `q_b = 1/√3`; `η_max` in
+closed form from the EEI of the EU Ecodesign regulation for circulators (641/2009 as amended by
+622/2012: load profile 100/75/50/25 % weighted 0.06/0.15/0.35/0.44 on the reference control curve,
+`P_ref = 1.7 P_hyd + 17 (1 − e^{−0.3 P_hyd})`, C20% = 0.49; `circulator_eei`). Defaults H0 8.5 m,
+Qmax 6 m³/h, n_min 0.35, P0 4 W (assumptions typical of small EC circulators), EEI 0.23 →
+η_max 0.48. Against the catalog pump of the private data along this loop: 10–13 % more power, the
+same minimum-flow limit; closed-cycle optimum Vf* within 0.02, COP1 within 0.3 %; season SCOP
+5.389 / 4.508 against 5.397 / 4.517 (inverter / on/off), the optimal flow per bin the same (two bins
+± 0.1). The examples use the generic pump, and every circulator of the private data when present.
+Tests: the generic pump (EEI reproduced, limits, monotonic along a system curve), a CSV round trip,
+the loader (registered models only); tests on private data run only where it exists.
+`examples/Project.toml`: the examples' environment (the package by `[sources]` path).

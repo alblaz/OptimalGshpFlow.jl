@@ -33,6 +33,21 @@ function has_data(kind::Symbol, name)
     return haskey(TOML.parsefile(f), string(name))
 end
 
+"""
+    data_names(kind) -> Vector{String}
+
+Names of the private entries of `kind` (`:circulator`: the CSV files of `circulators/`; `:valve`,
+`:compressor`: the tables of the TOML file); empty without private data.
+"""
+function data_names(kind::Symbol)
+    if kind === :circulator
+        d = joinpath(data_dir(), "circulators")
+        return isdir(d) ? sort([splitext(f)[1] for f in readdir(d) if endswith(f, ".csv")]) : String[]
+    end
+    f = _data_file(kind, "")
+    return isfile(f) ? sort(collect(keys(TOML.parsefile(f)))) : String[]
+end
+
 # the types a data file may name, and their constructors (no evaluation of names from a file)
 const _DATA_MODELS = Dict{String, Any}()
 

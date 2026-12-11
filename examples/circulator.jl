@@ -3,17 +3,12 @@ performance curves of a speed-controlled circulator of the class built into grou
 pumps, with its speed range, instead of a constant wire-to-water efficiency (ηPUMP = 0.3).
 
 - Pump: `GenericCirculator()` (no manufacturer data: affinity laws, efficiency from the EU
-  Ecodesign EEI, 0.23); with the private data (`has_data(:circulator, "upm_geo_25_85")`, see
-  `data_dir`) also the catalog Grundfos UPM GEO 25-85 (eight curves of its data sheet, digitised).
-  In this loop the catalog pump runs from ≈ 0.17 × the design brine
-  flow (minimum speed: the loop needs less head than the pump gives) to ≈ 1.1 × (maximum curve);
-  points outside are invalid ("brine pump below/above its minimum/maximum speed").
-- Wire-to-water efficiency along the loop's system curve: 0.39 at the design flow, 0.29 at 0.5 ×,
-  0.20 at 0.3 ×, 0.14 at 0.2 ×: the constant 0.3 overestimates the pump power at high flows and
-  underestimates it at low flows.
-- (a) `circulator_tb`: closed-cycle optimum at Tb 8 / 0 / −5 °C (nominal operation), both pumps.
+  Ecodesign EEI, 0.23); also every circulator of the private data (`data_names(:circulator)`, see
+  `data_dir`), when present. Duty points outside a pump's speed range are invalid ("brine pump
+  below/above its minimum/maximum speed").
+- (a) `circulator_tb`: closed-cycle optimum at Tb 8 / 0 / −5 °C (nominal operation), each pump.
 - (b) `circulator_part_load`: the season of part_load.jl with the flow grid extended below 0.3
-  (`PUMP_FLOWS`), the constant efficiency and the catalog pump.
+  (`PUMP_FLOWS`), the constant efficiency, the generic pump and the private ones.
 
 Usage:
     include("examples/circulator.jl")
@@ -24,8 +19,8 @@ Usage:
 include(joinpath(@__DIR__, "part_load.jl"))
 
 const GENERIC_PUMP = GenericCirculator()
-# the catalog pump only from the private data (nothing when absent)
-const CATALOG_PUMPS = has_data(:circulator, "upm_geo_25_85") ? ["UPM GEO 25-85" => load_data(:circulator, "upm_geo_25_85")] : Pair{String, CatalogCirculator{Float64}}[]
+# catalog pumps only from the private data (none when absent)
+const CATALOG_PUMPS = Pair{String, CatalogCirculator{Float64}}[n => load_data(:circulator, n) for n in data_names(:circulator)]
 const PUMP_FLOWS = [0.15:0.05:0.5; 0.6:0.1:1.2]
 const PUMP_TBS = 273.15 .+ (8.0, 0.0, -5.0)
 
