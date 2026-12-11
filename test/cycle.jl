@@ -198,7 +198,7 @@ end
     @test zm.x_out > 1e-3 && zm.ysub < 1e-3 && zm.Tb - zm.T_out < 0.01
     # with an electronic valve as well: superheat and subcooling both unknowns (construction only)
     Sv = @inferred heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15,
-                                  Tw_in = 303.15, valve = ExpansionValve(refrigerant = r, model = ElectronicValve()),
+                                  Tw_in = 303.15, valve = ExpansionValve(refrigerant = r, model = ElectronicValve(r, 6000.0, 273.15, 313.15)),
                                   charge = ChargeBalance(refrigerant = r, M = M3))
     @test length(Sv) == length(S3) + 2 && keys(Sv.components)[end] === :charge
     @test ntu_counterflow(effectiveness_counterflow(0.7, 0.0, 3.0), 3.0) ≈ 0.7 rtol = 1e-12

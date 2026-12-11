@@ -26,7 +26,8 @@ function part_load_valves(r; cases = valve_cases(), modes = (:inverter, :onoff),
     Qd = nothing
     for (name, valve) in cases
         _log(log, r.name, ": ", name)
-        pl = part_load_season(r; modes = modes, bins = bins, valve = valve, ignore = ("superheat pinch",), Qd = Qd, log = log)
+        pl = Base.invokelatest(part_load_season, r; modes = modes, bins = bins, valve = valve, ignore = ("superheat pinch",), Qd = Qd,
+                               log = log)                # per case: see valve_study
         Qd === nothing && (Qd = pl.Qd)
         push!(out, name => pl)
     end

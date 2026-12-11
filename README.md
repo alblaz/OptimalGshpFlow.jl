@@ -18,8 +18,9 @@ The package uses open data and cited literature.
 | Heating curve (`examples/effects.jl`) | Modelica Buildings Library, `SupplyReturnTemperatureReset` | BSD 3-Clause, reimplemented |
 | Correlations and their coefficients | published papers and handbooks, cited in the docstrings | cited |
 
-Some default parameters are fitted to manufacturer data sheets (cited in the docstrings); they are
-being replaced by generic defaults, with manufacturer-derived parameters supplied as private data.
+The scroll compressor's default parameters are still fitted to manufacturer data (cited in the
+docstring); they are being replaced by generic defaults, with manufacturer-derived parameters
+supplied as private data. Circulators and expansion valves are generic (sized for the duty).
 
 ## Private data
 
