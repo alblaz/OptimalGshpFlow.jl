@@ -7,6 +7,7 @@ using RequiredInterfaces
 using LambertW
 using SpecialFunctions: expint
 import Clapeyron, EntropyScaling, ForwardDiff
+import TOML
 
 include("utilities.jl")
 export linearmap_01_to_ab, linearmap_ab_to_01
@@ -59,10 +60,12 @@ include("components/evaporator.jl")
 include("components/condenser.jl")
 include("components/valve.jl")
 include("components/charge.jl")
+include("data.jl")                # private data: after the model types it builds
 include("components/heatpump.jl")
 
 # from "pump.jl"
-export Circulator, ConstantEfficiencyPump, CatalogCirculator, circulator_power, read_circulator
+export Circulator, ConstantEfficiencyPump, CatalogCirculator, GenericCirculator, circulator_power, read_circulator, circulator_eei
+export data_dir, has_data, load_data, data_names
 
 # from "charge.jl"
 export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, void_fraction, twophase_density, channel_volume

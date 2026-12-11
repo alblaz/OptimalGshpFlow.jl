@@ -8,14 +8,29 @@ valve, borehole) to find the optimal brine flow. Development status and decision
 
 ## Data sources
 
-The package uses open data and cited literature; the source documents are not distributed.
+The package uses open data and cited literature.
 
 | Data | Source | Terms |
 |---|---|---|
 | Refrigerant, brine and water properties | [CoolProp](http://www.coolprop.org), [Clapeyron.jl](https://github.com/ClapeyronThermo/Clapeyron.jl) | MIT (dependencies) |
 | Outdoor temperature bins, Stockholm (`examples/data/stockholm_bins.csv`) | SMHI open data, station 98230 | CC BY 4.0 (attribution in the file) |
+| Generic circulator (`GenericCirculator`) | EU Ecodesign regulation for circulators, (EC) 641/2009 as amended by (EU) 622/2012 (EEI procedure); speed range and electronics floor assumed | EU legislation, reusable |
 | Heating curve (`examples/effects.jl`) | Modelica Buildings Library, `SupplyReturnTemperatureReset` | BSD 3-Clause, reimplemented |
 | Correlations and their coefficients | published papers and handbooks, cited in the docstrings | cited |
 
 Some default parameters are fitted to manufacturer data sheets (cited in the docstrings); they are
 being replaced by generic defaults, with manufacturer-derived parameters supplied as private data.
+
+## Private data
+
+Your own parameter sets (e.g. catalog curves of a specific product) can be plugged in without
+putting them in the repository: they are read from `ENV["OPTIMALGSHPFLOW_DATA"]`, by default
+`~/.optimalgshpflow/data` (`data_dir()`), with `has_data(kind, name)` and `load_data(kind, name)`:
+
+```
+circulators/<name>.csv    curves of a circulator (columns pwm,curve,Q,H,P1; read_circulator)
+valves.toml               [<name>] model = "ElectronicValve" | "ThermostaticValve", its parameters
+compressors.toml          [<name>] model = "ScrollCompressor", its parameters
+```
+
+Without them the examples use the generic models and the tests of private data are skipped.

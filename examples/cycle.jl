@@ -87,7 +87,7 @@ _pump_issue(s::Symbol) = s === :ok ? String[] : s === :below_min_speed ? ["brine
                          ["brine pump above its maximum speed"]
 
 # performance of a closed-cycle solution; `pump`: the brine circulator (`Circulator`; default the
-# constant efficiency ηPUMP of the studies; `UPM_GEO`, the catalog pump of examples/circulator.jl)
+# constant efficiency ηPUMP of the studies; `GenericCirculator()` or a catalog pump: examples/circulator.jl)
 function cycle_point(S, u; pump = BRINE_PUMP)
     (; evaporator, compressor, condenser, borehole) = S.components
     r = evaporator.refrigerant
