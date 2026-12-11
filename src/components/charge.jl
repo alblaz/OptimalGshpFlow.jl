@@ -22,7 +22,7 @@ function _evaporator_inventory(c::Evaporator, xs, pe, hei, T_suc, m, model::Char
     hx = (twophase = xs * V * twophase_density(void, sat, x_in, one(x_in), G, fl),
           superheat = (1 - xs) * V * (sat[2] + ρ_suc) / 2,
           ports = Vp * (twophase_density(void, sat, x_in, x_in, G, fl) + ρ_suc))
-    lines = (twophase = line_volume(tp) * twophase_density(void, sat, x_in, x_in, line_mass_flux(tp, m)),
+    lines = (twophase = line_volume(tp) * twophase_density(void, sat, x_in, x_in, line_mass_flux(tp, m), line_flow(tp)),
              suction = line_volume(piping.suction) * ρ_suc)
     return (hx = hx, lines = lines, shell = model.compressor.V_shell * ρ_suc)
 end
@@ -44,7 +44,7 @@ function _condenser_inventory(c::Condenser, xd, z, pc, m, model::ChargeModel)
           condensation = (1 - xd) * (1 - z.ysub) * V * twophase_density(void, sat, one(xd), z.x_out, G, fl),
           subcooling = (1 - xd) * z.ysub * V * sat[1],
           ports = Vp * (ρ_dis + ρ_out))
-    lines = (liquid = (line_volume(lq) + piping.V_extra) * twophase_density(void, sat, z.x_out, z.x_out, line_mass_flux(lq, m)),
+    lines = (liquid = (line_volume(lq) + piping.V_extra) * twophase_density(void, sat, z.x_out, z.x_out, line_mass_flux(lq, m), line_flow(lq)),
              discharge = line_volume(piping.discharge) * ρ_dis)
     return (hx = hx, lines = lines)
 end
@@ -92,7 +92,7 @@ function residuals!(r, b::ChargeBalance, x, p)
 end
 
 """
-    refrigerant_charge(S, u; void = RouhaniAxelsson(), ports = PlatePorts(), piping = Piping(),
+    refrigerant_charge(S, u; void = BhagwatGhajar(), ports = PlatePorts(), piping = Piping(),
                        compressor = CompressorCharge()) -> NamedTuple
 
 Refrigerant mass [kg] of a solved closed cycle `S` ([`heatpump_cycle`](@ref)) at `u`, by part:
@@ -109,7 +109,7 @@ Zone lengths from the solution (area fractions, uniform channels); two-phase den
 [`twophase_density`](@ref) with `void` at the channel (or line) mass flux. For a cycle with a
 [`ChargeBalance`](@ref), pass its model and parts to reproduce its charge.
 """
-function refrigerant_charge(S, u; void::VoidFraction = RouhaniAxelsson(), ports::PlatePorts = PlatePorts(),
+function refrigerant_charge(S, u; void::VoidFraction = BhagwatGhajar(), ports::PlatePorts = PlatePorts(),
                             piping::Piping = Piping(), compressor::CompressorCharge = CompressorCharge())
     (; evaporator, condenser) = S.components
     model = ChargeModel(void = void, ports = ports, piping = piping, compressor = compressor)

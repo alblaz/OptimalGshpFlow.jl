@@ -6,7 +6,7 @@ charge is short.
   (borehole wall 0 °C, water 30 → 35 °C at the design water flow, nominal scroll speed, design
   brine flow): `design_charge` (fixed-subcooling cycle, then `refrigerant_charge`).
 - (a) `charge_tb_study`: the closed-cycle optimum at Tb 8 / 0 / −5 °C, saturated liquid (the
-  studies so far), a fixed 3 K, and the design charge (Rouhani–Axelsson; homogeneous with its own
+  studies so far), a fixed 3 K, and the design charge (Bhagwat–Ghajar; homogeneous with its own
   design charge, to bracket the void model).
 - (b) `charge_curve`: COP1 against the charge at the rating point (0.6 … 1.6 × the design charge).
 - (c) `charge_part_load`: the season of `part_load.jl` (inverter and on/off) with the design charge,
@@ -28,12 +28,12 @@ const SUBCOOLING_TARGET = 3.0
 const CHARGE_IGNORE = ("condenser outlet two-phase",)
 
 """
-    design_charge(r; ΔTsub = SUBCOOLING_TARGET, void = RouhaniAxelsson(), Vf = 1.0) -> NamedTuple
+    design_charge(r; ΔTsub = SUBCOOLING_TARGET, void = BhagwatGhajar(), Vf = 1.0) -> NamedTuple
 
 The charge [kg] that gives `ΔTsub` at the rating point (nominal-speed scroll, brine flow `Vf` ×
 design), with the void model `void`; the cycle's COP1 and heat output there.
 """
-function design_charge(r; ΔTsub = SUBCOOLING_TARGET, void = RouhaniAxelsson(), Vf = 1.0)
+function design_charge(r; ΔTsub = SUBCOOLING_TARGET, void = BhagwatGhajar(), Vf = 1.0)
     S = cycle_system(r; Vf = Vf, Tb = RATING.Tb, Tw_in = RATING.Tw_in, compressor_model = scroll_model(r), ΔTsub = ΔTsub)
     s = cycle_solve(S, cycle_guess(S, RATING.Tb))
     s.ok || error("design_charge: no cycle at the rating point")
@@ -53,14 +53,14 @@ const CHARGE_TBS_IN = 273.15 .+ (8.0, 0.0, -5.0)
 """
     charge_tb_study(r; Tbs = CHARGE_TBS_IN) -> Vector
 
-Optimum at each `Tb`: saturated liquid, a fixed 3 K, the design charge (Rouhani–Axelsson), and the
+Optimum at each `Tb`: saturated liquid, a fixed 3 K, the design charge (Bhagwat–Ghajar), and the
 homogeneous model's own design charge. One call per case (concrete keyword types).
 """
 function charge_tb_study(r; Tbs = CHARGE_TBS_IN)
     dR, dH = design_charge(r), design_charge(r; void = Homogeneous())
     return [tb_case(r, "saturated (ΔTsub 0)"; Tbs = Tbs);
             tb_case(r, "fixed ΔTsub 3 K"; Tbs = Tbs, ΔTsub = SUBCOOLING_TARGET);
-            tb_case(r, "charge $(round(Int, 1e3dR.M)) g (RA)"; Tbs = Tbs, charge = dR.M);
+            tb_case(r, "charge $(round(Int, 1e3dR.M)) g (BG)"; Tbs = Tbs, charge = dR.M);
             tb_case(r, "charge $(round(Int, 1e3dH.M)) g (homogeneous)"; Tbs = Tbs, charge = dH.M, void = Homogeneous())]
 end
 
@@ -74,12 +74,12 @@ function report_charge_tb(rows)
 end
 
 """
-    charge_curve(r; factors = 0.6:0.1:1.6, void = RouhaniAxelsson()) -> Vector
+    charge_curve(r; factors = 0.6:0.1:1.6, void = BhagwatGhajar()) -> Vector
 
 COP1 against the charge (`factors` × the design charge) at the rating point, design brine flow,
 nominal speed; warm start from the design charge outwards.
 """
-function charge_curve(r; factors = 0.6:0.1:1.6, void = RouhaniAxelsson())
+function charge_curve(r; factors = 0.6:0.1:1.6, void = BhagwatGhajar())
     d = design_charge(r; void = void)
     sc = scroll_model(r)
     S1 = curve_system(r, sc, void, d.M)
@@ -119,11 +119,11 @@ end
     charge_part_load(r; log = devnull) -> Vector
 
 The season (`part_load_season`, inverter and on/off) with saturated liquid, a fixed 3 K, and the
-design charge (Rouhani–Axelsson, homogeneous); the demand of the saturated case for all.
+design charge per void model (`charge_voids`); the demand of the saturated case for all.
 """
 # the void models of the season (7d): the upward drift model of 7b, the drift with the flow direction
-# (down-flow condenser), the falling film (gravity, never below homogeneous), homogeneous
-charge_voids() = Pair{String, Any}["RA, upward (7b)" => RouhaniAxelsson(), "RA, flow direction" => RouhaniAxelsson(directional = true),
+# (down-flow condenser), the falling film (gravity, never below homogeneous), homogeneous, Bhagwat–Ghajar
+charge_voids() = Pair{String, Any}["Bhagwat–Ghajar" => BhagwatGhajar(), "RA, upward (7b)" => RouhaniAxelsson(), "RA, flow direction" => RouhaniAxelsson(directional = true),
                                    "falling film + RA up" => FallingFilm(), "homogeneous" => Homogeneous()]
 
 function charge_part_load(r; log = devnull, bins = read_bins(), modes = (:inverter, :onoff), voids = charge_voids())

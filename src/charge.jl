@@ -24,7 +24,10 @@ flow.
 - [`RouhaniAxelsson`](@ref): drift flux (Rouhani & Axelsson 1970), the drift (buoyancy) term with
   the flow direction's sign, or always upward (`directional = false`, as in 7/7b);
 - [`FallingFilm`](@ref): downward flow as a gravity-drained film (Nusselt), never below homogeneous;
-  upward flow by another model.
+  upward flow by another model;
+- [`BhagwatGhajar`](@ref): flow-pattern independent drift flux for any inclination and flow
+  direction (Bhagwat & Ghajar 2014); needs the hydraulic diameter (`flow.Dh`: [`plate_flow`](@ref),
+  [`line_flow`](@ref)).
 In plate channels buoyancy matters at low corrugation Froude numbers (Buscher 2021, Exp. Therm.
 Fluid Sci. 126, 110380: below 1 slip depends on the flow direction, above 1 the swirl of the
 corrugations makes the flow homogeneous up to a homogeneous void fraction of 0.7):
@@ -63,15 +66,39 @@ struct FallingFilm{U <: VoidFraction} <: VoidFraction
 end
 FallingFilm(; upflow::VoidFraction = RouhaniAxelsson()) = FallingFilm(upflow)
 
+"""
+    BhagwatGhajar()
+
+Bhagwat & Ghajar (2014, Int. J. Multiphase Flow 59, 186–205) drift-flux void fraction, see
+[`VoidFraction`](@ref): `α = U_sg/(C_o U_m + U_gm)` (their Eq. 1), the distribution parameter `C_o`
+(Eqs. 10–15: density ratio, two-phase Reynolds number `U_m ρl Dh/μl`, gas volumetric fraction,
+smooth-wall Colebrook friction factor, quality, inclination, void fraction) and the drift velocity
+`U_gm = (0.35 sin θ + 0.45 cos θ) √(g Dh Δρ/ρl) (1 − α)^0.5 C₂ C₃ C₄` (Eqs. 16–20). The inclination
+`θ` follows the flow direction (`sin θ = flow.dir`: vertical up-flow +90°, down-flow −90°, where
+the drift holds the vapour back); `Dh = flow.Dh`; `C₁` (Eq. 11) 0.4 for a flat channel (a plate
+gap `flow.b` given: rectangular) and 0.2 for a pipe. Implicit in `α` (both `C_o` and `U_gm` depend
+on it): bracketed on [0, 1], then Newton steps (exact derivatives for AD). At `x = 1` the model
+gives `α = 1/C_o < 1` below `Re_tp ≈ 2×10⁴` (their Section 4.3).
+"""
+struct BhagwatGhajar <: VoidFraction end
+
 "Flow context of upward flow without channel geometry (the default of the six-argument forms)."
-const UPFLOW = (dir = 1, b = NaN, ϕ = NaN)
+const UPFLOW = (dir = 1, b = NaN, ϕ = NaN, Dh = NaN)
 """
     plate_flow(phx, dir) -> NamedTuple
 
 Flow context of a plate heat exchanger's channels for [`void_fraction`](@ref): direction `dir`
-(+1 upward, −1 downward), gap `b` and enlargement factor `ϕ`.
+(+1 upward, −1 downward), gap `b`, enlargement factor `ϕ` and hydraulic diameter `Dh = 2b` (as in
+the plate correlations).
 """
-plate_flow(phx::PlateHeatExchanger, dir) = (dir = dir, b = phx.b, ϕ = phx.ϕ)
+plate_flow(phx::PlateHeatExchanger, dir) = (dir = dir, b = phx.b, ϕ = phx.ϕ, Dh = 2phx.b)
+"""
+    line_flow(l::RefrigerantLine, dir = 1) -> NamedTuple
+
+Flow context of a refrigerant line for [`void_fraction`](@ref): direction `dir` (+1 upward, as the
+lines have always been taken, −1 downward, 0 horizontal) and the inner diameter as `Dh`.
+"""
+line_flow(l, dir = 1) = (dir = dir, b = NaN, ϕ = NaN, Dh = l.D)
 
 """
     corrugation_froude(G, x, ρl, ρv, b) -> Fr
@@ -104,6 +131,55 @@ function void_fraction(m::FallingFilm, x, sat::Tuple, G, flow)
     return max(1 - 2flow.ϕ * δ / flow.b, void_fraction(Homogeneous(), x, sat, G, flow))
 end
 
+function void_fraction(::BhagwatGhajar, x, sat::Tuple, G, flow)
+    ρl, ρv, σ, μl = sat
+    (x ≤ 0 || G ≤ 0) && return zero(x * ρl * G)
+    g, Dh = 9.81, flow.Dh
+    sθ = clamp(float(flow.dir), -1.0, 1.0)
+    cθ = sqrt(1 - sθ^2)
+    r = ρv / ρl
+    Usg, Usl = G * x / ρv, G * (1 - x) / ρl
+    Um = Usg + Usl
+    β = Usg / Um
+    Re = Um * ρl * Dh / μl                                             # Eq. 14
+    # 0° ≥ θ ≥ −50° at a low gas Froude number (Eq. 8): C_o,1 = 0 and a negative drift (Eqs. 12, 20)
+    low_down = -sind(50) ≤ sθ ≤ 0 && sqrt(ρv / (ρl - ρv)) * Usg / sqrt(g * Dh * cθ) ≤ 0.1
+    C1 = isfinite(flow.b) ? 0.4 : 0.2
+    Co1 = low_down ? zero(β) : (C1 - C1 * sqrt(r)) * ((2.6 - β)^0.15 - sqrt(_fanning_smooth(Re))) * (1 - x)^1.5  # Eq. 11
+    μr = μl / 1e-3
+    C2 = μr > 10 ? (0.434 / log10(μr))^0.15 : one(μr)                  # Eq. 17
+    La = sqrt(σ / (g * (ρl - ρv))) / Dh
+    C3 = La < 0.025 ? (La / 0.025)^0.9 : one(La)                      # Eq. 18
+    C4 = low_down && sθ < 0 ? -1 : 1                                   # Eqs. 19, 20
+    U0 = (0.35sθ + 0.45cθ) * sqrt(g * Dh * (ρl - ρv) / ρl) * C2 * C3 * C4   # Eq. 16 without (1 − α)^0.5
+    A = (2 - r^2) / (1 + (Re / 1000)^2)
+    w = 1 / (1 + (1000 / Re)^2)
+    lq = log((1 + r^2 * cθ) / (1 + cθ)) / 5                           # ln of [√(…)]^(2/5)
+    # Eq. 1 as h(α) = α (C_o(α) U_m + U_gm(α)) − U_sg = 0; h(0) < 0 ≤ h(1) (C_o(1) ≥ 1 ≥ β)
+    h(α) = α * ((A + (exp((1 - α) * lq) + Co1) * w) * Um + U0 * sqrt(1 - α)) - Usg
+    lo, hi = zero(β), one(β)
+    for _ in 1:30
+        mid = (lo + hi) / 2
+        h(mid) < 0 ? (lo = mid) : (hi = mid)
+    end
+    α = (lo + hi) / 2
+    for _ in 1:2                                                      # Newton: AD derivatives of the root
+        s1 = sqrt(1 - α)
+        dh = (A + (exp((1 - α) * lq) * (1 - α * lq) + Co1) * w) * Um + U0 * (s1 - α / (2s1))
+        α -= h(α) / dh
+    end
+    return α
+end
+# Fanning friction factor of a smooth pipe, Colebrook (1939) (Bhagwat–Ghajar's Eq. 13 with ε = 0):
+# 1/√f = 4 log10(Re √f/1.256) by fixed point (a contraction), bounded below for very low Re
+function _fanning_smooth(Re)
+    y = 4 * log10(max(Re, 10) / 12.56)
+    for _ in 1:8
+        y = max(4 * log10(Re / (1.256 * y)), 0.5)
+    end
+    return 1 / y^2
+end
+
 # 8-point Gauss–Legendre on [0, 1]
 const _GL8_NODES = (0.019855071751231856, 0.10166676129318664, 0.2372337950418355, 0.4082826787521751,
                     0.5917173212478249, 0.7627662049581645, 0.8983332387068134, 0.9801449282487681)
@@ -129,10 +205,10 @@ model needs them (zero otherwise): computed once per pressure and passed to
 """
 saturation_props(model::VoidFraction, r::AbstractRefrigerant, p) =
     (ρ_bubble(r, p), ρ_dew(r, p), _void_σ(model, r, p), _void_μ(model, r, p))
-_void_σ(::RouhaniAxelsson, r, p) = surface_tension(r, p)
+_void_σ(::Union{RouhaniAxelsson, BhagwatGhajar}, r, p) = surface_tension(r, p)
 _void_σ(m::FallingFilm, r, p) = _void_σ(m.upflow, r, p)
 _void_σ(::VoidFraction, r, p) = zero(p)
-_void_μ(::FallingFilm, r, p) = μ_bubble(r, p)
+_void_μ(::Union{FallingFilm, BhagwatGhajar}, r, p) = μ_bubble(r, p)
 _void_μ(::VoidFraction, r, p) = zero(p)
 
 function twophase_density(model::VoidFraction, sat::Tuple, x1, x2, G, flow = UPFLOW)
@@ -225,7 +301,7 @@ Base.@kwdef struct CompressorCharge{T <: Real}
 end
 
 """
-    ChargeModel(; void = RouhaniAxelsson(), ports = PlatePorts(), piping = Piping(),
+    ChargeModel(; void = BhagwatGhajar(), ports = PlatePorts(), piping = Piping(),
                 compressor = CompressorCharge(), scale = 0.1)
 
 The refrigerant inventory of a cycle whose charge is an input ([`ChargeBalance`](@ref)): void
@@ -234,7 +310,7 @@ evaporator reports its channels and ports with the two-phase and suction lines a
 shell gas (all at its states), the condenser its own with the discharge and liquid lines.
 """
 Base.@kwdef struct ChargeModel{V <: VoidFraction, T <: Real}
-    void::V = RouhaniAxelsson()
+    void::V = BhagwatGhajar()
     ports::PlatePorts{T} = PlatePorts()
     piping::Piping{T} = Piping()
     compressor::CompressorCharge{T} = CompressorCharge()

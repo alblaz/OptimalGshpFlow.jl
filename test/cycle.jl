@@ -97,10 +97,22 @@
     dense = (500.0, 150.0, σ, μl)
     @test void_fraction(ff, 0.6, dense, 5.0, down) > void_fraction(Homogeneous(), 0.6, dense, 5.0, down)
     @test 1 - void_fraction(ff, 0.6, dense, 2.0, down) < 1 - void_fraction(ff, 0.6, dense, 8.0, down)
+    # Bhagwat–Ghajar (2014): direction-aware drift, x at equal densities (their Section 4.3), α(G) exact for AD
+    BG = BhagwatGhajar()
+    upB, downB = (up..., Dh = 0.004), (down..., Dh = 0.004)
+    αu, αd = void_fraction(BG, 0.4, sat, 5.0, upB), void_fraction(BG, 0.4, sat, 5.0, downB)
+    # the drift holds the vapour back in down-flow; the laminar distribution parameter (C_o → 2 below Re_tp ≈ 10³)
+    # keeps both below homogeneous at G = 5
+    @test void_fraction(BG, 0.0, sat, 5.0, upB) == 0 && 0 < αu < αd < αh
+    @test void_fraction(BG, 0.4, (500.0, 500.0, σ, μl), 5.0, downB) ≈ 0.4 rtol = 1e-10
+    @test isapprox(void_fraction(BG, 0.4, sat, 1e4, downB), void_fraction(BG, 0.4, sat, 1e4, upB); rtol = 0.01)   # no drift at high G
+    fd = (void_fraction(BG, 0.4, sat, 5.0 + 1e-5, downB) - void_fraction(BG, 0.4, sat, 5.0 - 1e-5, downB)) / 2e-5
+    @test isapprox(dderivative(G -> void_fraction(BG, 0.4, sat, G, downB), 5.0), fd; rtol = 1e-5)
     @test corrugation_froude(5.0, 0.5, ρl, ρv, 0.002) ≈ (5.0 * (0.5 / ρv + 0.5 / ρl))^2 / (9.81 * 0.004)
     phx = evap.plateheatexchanger
     @test channel_volume(phx) ≈ (phx.np - 1) / 2 * phx.b * phx.W * phx.L
-    @test refrigerant_charge(S, u; void = RAd).condenser.condensation < refrigerant_charge(S, u).condenser.condensation
+    @test refrigerant_charge(S, u; void = RAd).condenser.condensation < refrigerant_charge(S, u; void = RouhaniAxelsson()).condenser.condensation
+    @test refrigerant_charge(S, u).total == refrigerant_charge(S, u; void = BG).total          # the default
     @test refrigerant_charge(S, u; void = ff).condenser.condensation ≤ refrigerant_charge(S, u; void = Homogeneous()).condenser.condensation
     c = [@inferred(refrigerant_charge(S, u; void = m)) for m in (Homogeneous(), RouhaniAxelsson())]
     @test c[1].total < refrigerant_charge(S, u; void = Zivi()).total < c[2].total

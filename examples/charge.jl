@@ -2,7 +2,7 @@
 (`refrigerant_charge`, post-processing) for the machines of `MACHINES` at the closed-cycle optimum,
 against the IEC 60335-2-40 thresholds (`charge_limits`, `min_room_area`).
 
-- Void fraction: Rouhani–Axelsson (default) with homogeneous and Zivi as the spread of the model.
+- Void fraction: Bhagwat–Ghajar (default, 7d) with Rouhani–Axelsson, Zivi and homogeneous as the spread.
 - Parts: plate channels by zone and ports (`PlatePorts`), lines of a packaged unit (`Piping`),
   compressor shell gas and the R290 dissolved in the POE oil (`CompressorCharge`, `OilCharge`:
   10 wt %, 1 L; 5 and 15 % as a sensitivity). Line lengths, shell volume and oil charge are
@@ -21,7 +21,7 @@ Usage:
 include(joinpath(@__DIR__, "cycle_optimal_flow.jl"))
 
 const CHARGE_TBS = 273.15 .+ (8.0, 0.0, -5.0)
-const VOIDS = (RouhaniAxelsson(), Zivi(), Homogeneous())
+const VOIDS = (BhagwatGhajar(), RouhaniAxelsson(), Zivi(), Homogeneous())
 
 # a machine's keyword arguments to `cycle_system` / `study_cycle_tb`
 machine_kw(mc) = (evaporator_phx = mc.plate(mc.ne), condenser_phx = mc.plate(mc.nc), brine_htc = mc.brine_htc,
@@ -70,14 +70,14 @@ end
 function report_charge(rows; LFL = 0.038)
     lim = charge_limits(; LFL = LFL)
     @printf("IEC 60335-2-40 (LFL %.3f kg/m³): m1 %.0f g, m2 %.0f g; void: %s\n", LFL, 1e3lim.m1, 1e3lim.m2, join(nameof.(typeof.(VOIDS)), " / "))
-    @printf("%-14s %5s %5s %5s %6s | %5s %5s | %17s | %5s %5s %5s %5s %5s | %6s\n", "machine", "Tb", "Vf*", "COP1*", "", "Ve L", "Vc L",
-            "total g (RA/Z/H)", "evap", "cond", "lines", "shell", "oil", "A_min")
+    @printf("%-14s %5s %5s %5s %6s | %5s %5s | %23s | %5s %5s %5s %5s %5s | %6s\n", "machine", "Tb", "Vf*", "COP1*", "", "Ve L", "Vc L",
+            "total g (BG/RA/Z/H)", "evap", "cond", "lines", "shell", "oil", "A_min")
     for x in rows
-        @printf("%-14s %5.1f %5.2f %5.3f %6s | %5.2f %5.2f | %5.0f %5.0f %5.0f | %5.0f %5.0f %5.0f %5.0f %5.0f | %6.0f\n",
+        @printf("%-14s %5.1f %5.2f %5.3f %6s | %5.2f %5.2f | %5.0f %5.0f %5.0f %5.0f | %5.0f %5.0f %5.0f %5.0f %5.0f | %6.0f\n",
                 x.machine, x.Tb - 273.15, x.Vf, x.COP1, "", x.Ve, x.Vc, (1e3 .* x.totals)..., 1e3x.evaporator, 1e3x.condenser,
                 1e3x.lines, 1e3x.shell, 1e3x.oil, min_room_area(x.total; LFL = LFL))
     end
-    println("A_min: floor area [m²] of an unventilated room for a floor-standing unit (h0 = 0.6 m), Rouhani–Axelsson total")
+    println("A_min: floor area [m²] of an unventilated room for a floor-standing unit (h0 = 0.6 m), Bhagwat–Ghajar total")
 end
 
 """

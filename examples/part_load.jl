@@ -54,7 +54,7 @@ end
 # `opts = (valve, ignore)`: as in `cycle_system` and `optimum` (examples/valve.jl); positional, not
 # forwarded keywords: keyword splats nest the valve closure in `Pairs` types and inference of
 # `bin_operation` did not finish (Julia 1.13)
-const NO_VALVE = (valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(), pump = BRINE_PUMP)
+const NO_VALVE = (valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = BhagwatGhajar(), pump = BRINE_PUMP)
 function part_point(r, sc, Tb, Tw_in, Vf, u0, opts = NO_VALVE)
     try
         return _part_point(r, sc, Tb, Tw_in, Vf, u0, opts.valve, opts.ignore, opts.charge, opts.ΔTsub, opts.void, opts.pump)
@@ -97,7 +97,7 @@ Best operation over `PART_FLOWS` of one climate bin (`mode` `:inverter` or `:ono
 demand, energy use per hour (compressor, brine pumps, backup), run fraction, speed, optimal flow.
 """
 function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), season = SeasonHeatingCurve(), u0 = nothing,
-                       valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(), pump = BRINE_PUMP,
+                       valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = BhagwatGhajar(), pump = BRINE_PUMP,
                        flows = PART_FLOWS)
     opts = (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump)
     h = hc(bin.TOut)
@@ -139,7 +139,7 @@ as an input (`cycle_system`, void model `void`), else the outlet subcooled by `�
 saturated liquid). `scroll`: the compressor's parameters (`scroll_model`'s `base`).
 """
 function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc = HeatingCurve(), season = SeasonHeatingCurve(),
-                          valve = nothing, ignore = (), Qd = nothing, charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(),
+                          valve = nothing, ignore = (), Qd = nothing, charge = nothing, ΔTsub = 0.0, void = BhagwatGhajar(),
                           pump = BRINE_PUMP, flows = PART_FLOWS, scroll = SCROLL_BASE, log = devnull)
     sc_fixed = scroll_model(r; base = scroll)          # on/off: no frequency converter
     sc = with_drive(sc_fixed, DRIVE_EFFICIENCY)

@@ -27,7 +27,7 @@ function cycle_system(r; Vf = 1.0, Tb = TB, Tw_in = TW_IN, design = refrigerant_
                       condensation = LongoJH(), evaporator_phx = PHX, condenser_phx = CPHX, ΔTsup = ΔTSUP,
                       bh = BOREHOLE, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, brine_htc = BRINE_HTC,
                       water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs, valve = nothing, charge = nothing,
-                      void = RouhaniAxelsson())
+                      void = BhagwatGhajar())
     Vs = Vf * DESIGN.Vs
     evap = Evaporator(refrigerant = r, secondaryfluid = sf, plateheatexchanger = evaporator_phx, hei = nothing,
                       hei_nominal = design.hei, Vs = Vs, Vref = design.Vref, ΔTsup = ΔTsup, secondary_htc = brine_htc)
