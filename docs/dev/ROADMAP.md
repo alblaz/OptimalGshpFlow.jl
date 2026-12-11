@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/circulator).
+Last updated: 2026-12-11 (docs/data-sources).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -66,7 +66,7 @@ unconstrained solvers can be used.
 | 10a | `feature/grouted-borehole` | study borehole grouted (λ 1.5, 2.0 sensitivity) instead of stagnant water (0.57, kept as an option); `borehole_resistance_matrix` checked against pygfunction (line source exact, multipole within 0.3 % for grout, 8 % for water); closed-cycle optimal flow redone (results below) | merged (#82) |
 | 10b | `feature/r290-sizing` | R290 with components sized for the refrigerant (basis (b)) within compactness bounds (G ≥ 5 kg/(m² s) at the design point, L/W ≤ 4.5): plate count and length × superheat at the closed-cycle optimum (`examples/r290_sizing.jl`, now `refrigerant_sizing.jl`; results below) | merged (#83) |
 | 10c | `feature/r454c-sizing` | R454C under basis (b), same bounds (its double mass flow allows 59 plates): equal area with R290's largest machine and up to its own bound (`examples/refrigerant_sizing.jl`; results below) | merged (#84) |
-| 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström & Claesson, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | merged (#85) |
+| 11a | `feature/scroll-compressor` | heat pump model, compressor: `ConstantEfficiency` (as before) and a semi-empirical `ScrollCompressor` (built-in volume ratio, losses, leakage) fitted to the R290 scroll ZB12KCU (Byström, KTH); a compressor with a displacement sets the mass flow (`PortMassFlow` evaporator) | merged (#85) |
 | 11b | `feature/subcooling-heating-curve` | condenser subcooling zone (`ΔTsub`, input); heating curve (Modelica Buildings `SupplyReturnTemperatureReset`) through a season line Tb ↔ outdoor temperature; `examples/effects.jl`: each effect alone and together | merged (#86; subcooling results corrected in 11c) |
 | 11c | `feature/part-load` | part load: scroll speed (Dardenne 2015: leakage and torque loss), drive efficiency; inverter vs on/off over a Stockholm season (SMHI bins), optimal brine flow per bin, SCOP; fixes B17 (CoolProp transport at the dew point) and the subcooling duty in the examples' Q1 | merged (#87) |
 | 11d | `feature/water-pump` | condenser water pump in COP1: `pressure_drop(c::Condenser, p)`, `pumping_power(c::Condenser, p, η)` (water side only, constant efficiency); examples' `Ppump` = brine + water | merged (#88) |
@@ -78,7 +78,8 @@ unconstrained solvers can be used.
 | 7 | `feature/refrigerant-charge` | refrigerant charge as post-processing: `refrigerant_charge(S, u; void, ports, piping, compressor)` (void fractions `Homogeneous`, `Zivi`, `RouhaniAxelsson`; plate channels and ports, lines, shell gas, oil), `charge_limits`, `min_room_area` (IEC 60335-2-40); `examples/charge.jl` | merged (#94) |
 | 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | merged (#95) |
 | 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | merged (#96) |
-| 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | PR |
+| 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | merged (#97) |
+| D1 | `docs/data-sources` | data policy and the README's data-sources section | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -1520,7 +1521,7 @@ R454C, COP1* (change against its study machine, 21 / 26 plates × 0.5 m, 3.5 K: 
   only with twice R290's area (and below the data range at cold ground).
 
 ## `feature/scroll-compressor` (11a, 2026-12-09)
-Source: Byström & Claesson, *Kartläggning av kylkompressorer* (KTH, `assets/docs/`), tabulated
+Source: E. Byström, *Kartläggning av kylkompressorer* (KTH bachelor thesis 2018, supervisor J. Claesson; the data from Emerson's Select 8 and Danfoss' Coolselector 2; `assets/docs/`), tabulated
 manufacturer data (Danfoss Coolselector, Emerson Select) for R744, R290 and R134a scroll and piston
 compressors: overall (electric) isentropic efficiency, volumetric efficiency, discharge temperature
 and specific work on a grid of condensing (30–60 °C) × evaporating (−25…10 °C) temperatures, 5 and
@@ -2119,3 +2120,10 @@ Tb 8 / 0 / −5 °C, COP1 +1.1 / 0.0 / −0.2 %.
   holds with a real circulator, shifted up by ≈ 0.05.
 - Caveats: one pump (sized for this loop: design flow at setting 0.19); the water-side pump keeps
   the constant efficiency; catalog P1 for water.
+
+## Data policy (`docs/data-sources`, 2026-12-11)
+User decision: be careful with the terms of every external data source. Before adding external
+data, check its terms; commit only open data and cited factual values; never documents, figures or
+text; no extraction from manufacturer databases. Manufacturer-derived parameters go to private
+data (`feature/private-data`), with generic defaults in the package. The details of private
+sources are kept with the private data, not in the repository.
