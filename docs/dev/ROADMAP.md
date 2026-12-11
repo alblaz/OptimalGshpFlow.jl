@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/private-data).
+Last updated: 2026-12-11 (feature/generic-valves).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -79,8 +79,9 @@ unconstrained solvers can be used.
 | 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | merged (#95) |
 | 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | merged (#96) |
 | 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | merged (#97) |
-| D1 | `docs/data-sources` | data policy and the README's data-sources section | PR |
-| D2 | `feature/private-data` | private data (`data_dir`, `data_names`, `has_data`, `load_data`), `GenericCirculator` (EU Ecodesign EEI), catalog curves out of the repository, `examples/Project.toml`; next: valves (D3), compressor (D4) | PR |
+| D1 | `docs/data-sources` | data policy and the README's data-sources section | merged (#98) |
+| D2 | `feature/private-data` | private data (`data_dir`, `data_names`, `has_data`, `load_data`), `GenericCirculator` (EU Ecodesign EEI), catalog curves out of the repository, `examples/Project.toml`; next: valves (D3), compressor (D4) | merged (#99) |
+| D3 | `feature/generic-valves` | generic expansion valves sized for a duty (`ElectronicValve(r, Q, Te, Tc)`, `ThermostaticValve(r, Q, Te, Tc)`), no manufacturer defaults; product fits as private data | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -2149,3 +2150,29 @@ same minimum-flow limit; closed-cycle optimum Vf* within 0.02, COP1 within 0.3 %
 Tests: the generic pump (EEI reproduced, limits, monotonic along a system curve), a CSV round trip,
 the loader (registered models only); tests on private data run only where it exists.
 `examples/Project.toml`: the examples' environment (the package by `[sources]` path).
+
+## `feature/generic-valves` (D3, 2026-12-11)
+The valve models keep their physics (orifice law; load-defined superheat reference with the
+saturation complementarity; bulb-pressure thermostatic characteristic); their defaults no longer
+come from data sheets. `ElectronicValve(; C, SH_close = 2, SH_min = 3, SH_max = 5, …)`: `C` required;
+`ElectronicValve(r, Q, Te, Tc; opening = 0.6, kw...)` sizes it so the duty passes at 60 % opening
+(assumption). `ThermostaticValve(; k, p0 = 0, b = 0, SS = 3, OS = 4, scale = 1)`: `k` required;
+`ThermostaticValve(r, Q, Te, Tc)` sizes it for the rated duty (typical SS 3 K, OS 4 K; no spring
+offset or inlet-pressure term). `thermostatic_scale(…; valve)` needs the valve. Product parameters as
+private data (`load_data(:valve, name)`), with catalog checks there (`checks/valve_capacities.toml`,
+run by test/private_data.jl only where present). Tests: the generic valves (sizing, closing at SS,
+linear opening, bulb slope, AD); the closed cycle with sized generic valves (the undersized case at
+≈ 4.5 kW fully open). Examples: `valve_cases()` the generic valves (heat-pump and high settings,
+thermostatic) and every private valve (a thermostatic one rescaled to the duty); each case through
+`invokelatest` (the cases have different types: a closure over a valve from `load_data`, not
+inferred, made the study's inference not finish; `valve_case` builds the closures behind a function
+barrier).
+
+Results, generic against the private fits (which reproduce 6b and 6c exactly):
+- closed-cycle optimum, COP1* against the perfect control at Tb 8 / 0 / −5 °C: electronic high
+  settings −1.94 / −0.88 / −0.70 % (fits −1.82 / −0.80 / −0.64 %), heat-pump settings −0.11 / −0.02 /
+  −0.01 %, thermostatic −1.37 / −0.55 / −0.44 % (−1.37 / −0.58 / −0.49 %); superheats and Vf* alike;
+- season SCOP (inverter / on/off) against the perfect control: high settings −2.77 / −1.28 %
+  (−2.59 / −1.17 %), heat-pump settings +0.05 / −0.07 %, thermostatic −0.50 / −0.88 % (−0.45 / −0.86 %):
+  the conclusions of 6b and 6c hold with generic valves (the thermostatic valve's lower superheat at
+  part load comes from the bulb physics, not from the fitted constants).

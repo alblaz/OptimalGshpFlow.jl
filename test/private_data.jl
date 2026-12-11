@@ -10,6 +10,24 @@
             @test_throws ArgumentError load_data(:valve, "y")                     # only the registered models
         end
     end
+    # private valve fits against their catalog capacities (checks/valve_capacities.toml)
+    checks = joinpath(data_dir(), "checks", "valve_capacities.toml")
+    if isfile(checks)
+        r, K = SPL_R290, 273.15
+        for (name, c) in OptimalGshpFlow.TOML.parsefile(checks)
+            has_data(:valve, name) || continue
+            v = load_data(:valve, name)
+            sub = get(c, "subcooling", 0.0)
+            for (tc, te, Q) in c["points"]
+                pc, pe = OptimalGshpFlow._p_bubble(r, tc + K), OptimalGshpFlow._p_dew(r, te + K)
+                m = v isa ElectronicValve ? valve_mass_flow(v, r, pc, pe, 5.0, 1.0) : valve_mass_flow(v, r, pc, pe, v.SS + v.OS)
+                hl = h_bubble(r, pc) - cp_bubble(r, pc) * sub
+                @test isapprox(m * (h_dew(r, pe) - hl), 1e3Q; rtol = c["rtol"])
+            end
+        end
+    else
+        @info "private data: no valve checks in $(data_dir()), skipped"
+    end
     # every circulator of the private data: its catalog points reproduced
     names = data_names(:circulator)
     isempty(names) && @info "private data: no circulators in $(data_dir()), their tests skipped"

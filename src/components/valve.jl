@@ -6,10 +6,9 @@ that both zones exist). Isenthalpic: the liquid line node `h_liq` stays the evap
 
 Flow through the orifice: m = C √(ρ_l Δp), ρ_l the saturated liquid density at the condensing
 pressure, Δp = pc − p_suc (the evaporator's refrigerant pressure drop, a few kPa against ≈ 10 bar,
-is neglected). Danfoss rates its valves with this law: the C of the ETS 6-18 R290 capacity table
-(42 points, te +10…−30 °C, tc 30…50 °C, 0 K subcooling and superheat) is constant within 0.1 %;
-subcooling raises the capacity only through the enthalpy (Danfoss's correction factor for R290,
-1.04 at 4 K, is the enthalpy gain), not the mass flow.
+is neglected); subcooling raises the capacity through the enthalpy, not the mass flow. Generic
+valves are sized for a duty (`ElectronicValve(r, Q, Te, Tc)`, `ThermostaticValve(r, Q, Te, Tc)`);
+parameters of specific products can be supplied as private data (`load_data(:valve, name)`).
 =#
 
 """
@@ -22,7 +21,8 @@ with a superheat controller).
 abstract type ExpansionValveModel end
 
 """
-    ThermostaticValve(; k = 1.08221e-11, p0 = 16000.0, b = 1.85e-7, SS = 3.0, OS = 4.0, scale = 1.0)
+    ThermostaticValve(; k, p0 = 0.0, b = 0.0, SS = 3.0, OS = 4.0, scale = 1.0)
+    ThermostaticValve(r, Q, Te, Tc; SS = 3.0, OS = 4.0, p0 = 0.0, b = 0.0)
 
 Thermostatic expansion valve: `m = C_r(te, pc) (ΔT − SS)/OS √(ρ_l Δp)` for a superheat `ΔT` above
 the static superheat `SS` (closed below), rated capacity at the opening superheat `OS`, and
@@ -31,13 +31,13 @@ the static superheat `SS` (closed below), rated capacity at the opening superhea
 
 the bulb-pressure form of the rated flow coefficient: the same superheat opens the valve less at
 low evaporation temperature (the bulb's pressure–temperature slope falls), so the superheat rises at
-cold conditions; `b` is the inlet-pressure effect of an unbalanced port.
+cold conditions; `p0` a spring offset [Pa], `b` [1/Pa] the inlet-pressure effect of an unbalanced
+port (both fitted to a product's capacity table, if available; zero for the generic valve). The bulb
+charge is taken as the cycle's refrigerant. No capacity limit beyond the linear opening.
 
-Defaults: Danfoss TD 1 orifice 5, R290 (data sheet AI218286432213en-000601, capacities at OS 4 K,
-te −40…+15 °C, tc 25…55 °C, liquid 4 K subcooled): fit within ±5.5 % for te −30…+10 °C (−13 % at
-−40, −9 % at +15 °C); static superheat 3 K (Danfoss store listing of the TD 1 R290); evaluated with
-the cycle's refrigerant as the bulb charge. `scale` sizes the valve (same characteristic, larger
-orifice): see [`thermostatic_scale`](@ref). No capacity limit beyond the linear opening.
+The second form is the generic valve sized for a duty: rated capacity `Q` [W] at the dew point `Te`
+and condensing temperature `Tc` [K] (saturated liquid), `k` from it. `SS` 3 K and `OS` 4 K: typical
+static and opening superheats. `scale` resizes a valve (same characteristic): [`thermostatic_scale`](@ref).
 """
 struct ThermostaticValve{T <: Real} <: ExpansionValveModel
     k::T
@@ -47,20 +47,27 @@ struct ThermostaticValve{T <: Real} <: ExpansionValveModel
     OS::T
     scale::T
 end
-ThermostaticValve(; k = 1.08221e-11, p0 = 16000.0, b = 1.85e-7, SS = 3.0, OS = 4.0, scale = 1.0) =
+ThermostaticValve(; k, p0 = 0.0, b = 0.0, SS = 3.0, OS = 4.0, scale = 1.0) =
     ThermostaticValve(promote(float.((k, p0, b, SS, OS, scale))...)...)
+function ThermostaticValve(r::AbstractRefrigerant, Q, Te, Tc; SS = 3.0, OS = 4.0, p0 = 0.0, b = 0.0)
+    v = ThermostaticValve(; k = 1.0, p0 = p0, b = b, SS = SS, OS = OS)
+    return ThermostaticValve(; k = thermostatic_scale(r, Q, Te, Tc; valve = v), p0 = p0, b = b, SS = SS, OS = OS)
+end
 
 """
-    ElectronicValve(; C = 2.0357e-6, SH_close = 4.0, SH_min = 6.0, SH_max = 10.0, y_close = 0.1, ε = 1e-3)
+    ElectronicValve(; C, SH_close = 2.0, SH_min = 3.0, SH_max = 5.0, y_close = 0.1, ε = 1e-3)
+    ElectronicValve(r, Q, Te, Tc; opening = 0.6, kw...)
 
 Electronic (stepper) expansion valve with a superheat controller: `m = y C √(ρ_l Δp)`, the opening
-`y ∈ (0, 1]` linear in the capacity (Danfoss: capacity control range 10–100 %), `C` the fully open
-flow coefficient (default: Danfoss ETS 6-18, fitted to its R290 table, 10–11 kW fully open in a
-6 kW heat pump's range). The controller holds the superheat on the load-defined reference of the
-Danfoss EKD 316 (factory settings): `SH_close` at no load, `SH_min` at `y_close` (10 %), rising
-linearly to `SH_max` fully open (the manual places this curve between the minimum stable superheat
-and the evaporator's mean temperature difference, and warns against references below 2–4 K). A
-fixed setpoint: `SH_close = SH_min = SH_max`.
+`y ∈ (0, 1]` linear in the capacity (control range from `y_close`, 10 %), `C` [m²] the fully open
+flow coefficient. The controller holds the superheat on a load-defined reference: `SH_close` at no
+load, `SH_min` at `y_close`, rising linearly to `SH_max` fully open (the curve should lie between
+the evaporator's minimum stable superheat and its mean temperature difference; the defaults
+2 / 3 / 5 K suit a brine evaporator's ≈ 7–8 K). A fixed setpoint: `SH_close = SH_min = SH_max`.
+
+The second form is the generic valve sized for a duty: `C` such that the heat `Q` [W] at the dew
+point `Te` and condensing temperature `Tc` [K] (saturated liquid) passes at the given `opening`
+(0.6: an assumption, margin for colder evaporation and higher loads); `kw` the controller settings.
 
 When the demand exceeds the fully open capacity the valve saturates (`y = 1`) and the superheat
 rises above the reference: a smoothed complementarity (Fischer–Burmeister, `ε`) between `1 − y ≥ 0`
@@ -75,10 +82,15 @@ struct ElectronicValve{T <: Real} <: ExpansionValveModel
     y_close::T
     ε::T
 end
-ElectronicValve(; C = 2.0357e-6, SH_close = 4.0, SH_min = 6.0, SH_max = 10.0, y_close = 0.1, ε = 1e-3) =
+ElectronicValve(; C, SH_close = 2.0, SH_min = 3.0, SH_max = 5.0, y_close = 0.1, ε = 1e-3) =
     ElectronicValve(promote(float.((C, SH_close, SH_min, SH_max, y_close, ε))...)...)
+function ElectronicValve(r::AbstractRefrigerant, Q, Te, Tc; opening = 0.6, kw...)
+    pe, pc = _p_dew(r, Te), _p_bubble(r, Tc)
+    m = Q / (h_dew(r, pe) - h_bubble(r, pc))
+    return ElectronicValve(; C = m / (opening * _orifice(r, pc, pe)), kw...)
+end
 
-"Superheat reference of an [`ElectronicValve`](@ref) at the opening `y` (load-defined, EKD 316)."
+"Superheat reference of an [`ElectronicValve`](@ref) at the opening `y` (load-defined)."
 superheat_reference(v::ElectronicValve, y) =
     y < v.y_close ? v.SH_close + (v.SH_min - v.SH_close) * y / v.y_close :
                     v.SH_min + (v.SH_max - v.SH_min) * (y - v.y_close) / (1 - v.y_close)
@@ -114,12 +126,13 @@ valve_mass_flow(v::ThermostaticValve, r, pc, pe, ΔT, y = nothing) =
 valve_mass_flow(v::ElectronicValve, r, pc, pe, ΔT, y) = y * v.C * _orifice(r, pc, pe)
 
 """
-    thermostatic_scale(r, Q, Te, Tc; valve = ThermostaticValve()) -> scale
+    thermostatic_scale(r, Q, Te, Tc; valve) -> scale
 
-The `scale` of a [`ThermostaticValve`](@ref) whose rated capacity (opening superheat `OS`, saturated
-liquid at the condensing temperature `Tc`, dew point `Te`) is `Q` [W]: the valve selected for a duty.
+The `scale` that makes the rated capacity of the [`ThermostaticValve`](@ref) `valve` (opening
+superheat `OS`, saturated liquid at the condensing temperature `Tc`, dew point `Te`) equal to `Q`
+[W]: the same characteristic selected for a duty.
 """
-function thermostatic_scale(r::AbstractRefrigerant, Q, Te, Tc; valve = ThermostaticValve())
+function thermostatic_scale(r::AbstractRefrigerant, Q, Te, Tc; valve::ThermostaticValve)
     pe, pc = _p_dew(r, Te), _p_bubble(r, Tc)
     m = Q / (h_dew(r, pe) - h_bubble(r, pc))
     return m / (rated_coefficient(valve, r, pe, pc) / valve.scale * _orifice(r, pc, pe))
