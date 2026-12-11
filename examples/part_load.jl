@@ -54,22 +54,22 @@ end
 # `opts = (valve, ignore)`: as in `cycle_system` and `optimum` (examples/valve.jl); positional, not
 # forwarded keywords: keyword splats nest the valve closure in `Pairs` types and inference of
 # `bin_operation` did not finish (Julia 1.13)
-const NO_VALVE = (valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson())
+const NO_VALVE = (valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(), pump = BRINE_PUMP)
 function part_point(r, sc, Tb, Tw_in, Vf, u0, opts = NO_VALVE)
     try
-        return _part_point(r, sc, Tb, Tw_in, Vf, u0, opts.valve, opts.ignore, opts.charge, opts.ΔTsub, opts.void)
+        return _part_point(r, sc, Tb, Tw_in, Vf, u0, opts.valve, opts.ignore, opts.charge, opts.ΔTsub, opts.void, opts.pump)
     catch e                                        # non-physical point (post-processing): no point
         e isa InterruptException && rethrow()
         return nothing
     end
 end
-function _part_point(r, sc, Tb, Tw_in, Vf, u0, valve, ignore, charge, ΔTsub, void)
+function _part_point(r, sc, Tb, Tw_in, Vf, u0, valve, ignore, charge, ΔTsub, void, pump)
     S = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = Tw_in, compressor_model = sc, valve = valve, charge = charge, ΔTsub = ΔTsub,
                      void = void)
     s = u0 === nothing ? (ok = false, u = Float64[]) : safe_solve(S, u0)
     s.ok || (s = safe_solve(S, cycle_guess(S, Tb)))
     s.ok || return nothing
-    c = cycle_point(S, s.u)
+    c = cycle_point(S, s.u; pump = pump)
     ok = all(m -> any(q -> startswith(m, q), ignore), c.issues)
     return (u = s.u, Q1 = c.Q1, W = c.W, P = c.Ppump, ok = ok, ΔTsup = c.ΔTsup, Te = c.Te, y = _opening(S, s.u), ΔTsub = c.ΔTsub)
 end
@@ -97,8 +97,9 @@ Best operation over `PART_FLOWS` of one climate bin (`mode` `:inverter` or `:ono
 demand, energy use per hour (compressor, brine pumps, backup), run fraction, speed, optimal flow.
 """
 function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), season = SeasonHeatingCurve(), u0 = nothing,
-                       valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson())
-    opts = (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void)
+                       valve = nothing, ignore = (), charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(), pump = BRINE_PUMP,
+                       flows = PART_FLOWS)
+    opts = (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump)
     h = hc(bin.TOut)
     Q = h.q * Qd
     Tb, Tw_in = season_Tb(season, bin.TOut), h.TRet
@@ -106,7 +107,7 @@ function bin_operation(r, sc, bin, Qd; mode = :inverter, hc = HeatingCurve(), se
                      Vf = NaN, ΔTsup = NaN, Te = NaN, y = NaN, ΔTsub = NaN, u = u0)
     fmin, fmax = SPEED_RANGE
     best = nothing
-    for Vf in PART_FLOWS
+    for Vf in flows
         p = if mode === :inverter
             q = speed_for(r, sc, Tb, Tw_in, Vf, Q, u0, opts)
             q === nothing ? nothing :
@@ -139,11 +140,11 @@ saturated liquid).
 """
 function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc = HeatingCurve(), season = SeasonHeatingCurve(),
                           valve = nothing, ignore = (), Qd = nothing, charge = nothing, ΔTsub = 0.0, void = RouhaniAxelsson(),
-                          log = devnull)
+                          pump = BRINE_PUMP, flows = PART_FLOWS, log = devnull)
     sc = ScrollCompressor(; Vs = scroll_model(r).Vs, η_drive = DRIVE_EFFICIENCY)
     sc_fixed = ScrollCompressor(; Vs = sc.Vs)
     Tb_d, Tw_d = season.Tb_cold, hc(hc.TOut_nominal).TRet
-    d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing, (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void))
+    d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing, (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump))
     Qd === nothing && (Qd = d.Q1)
     _log(log, r.name, ": design heat output ", round(Qd), " W (machine: ", round(d.Q1), " W)")
     res = map(modes) do mode
@@ -153,7 +154,7 @@ function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc
             _log(log, r.name, " ", mode, " ", b.TOut - 273.15)
             # on/off: fixed-speed compressor, no frequency converter
             o = bin_operation(r, mode === :inverter ? sc : sc_fixed, b, Qd; mode = mode, hc = hc, season = season, u0 = u0,
-                              valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void)
+                              valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump, flows = flows)
             o === nothing && (@warn "$(r.name) $mode: no operating point at $(b.TOut - 273.15) °C"; continue)
             push!(ops, (o..., hours = b.hours))
             o.u === nothing || (u0 = o.u)

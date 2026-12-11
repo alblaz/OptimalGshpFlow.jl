@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (perf/charge-reuse).
+Last updated: 2026-12-11 (feature/circulator).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -77,7 +77,8 @@ unconstrained solvers can be used.
 | 6c | `study/part-load-valves` | part load (11c) with the valves of 6b: `examples/part_load_valves.jl`; part-load options passed positionally (keyword splats of the valve closure hung inference) | merged (#93) |
 | 7 | `feature/refrigerant-charge` | refrigerant charge as post-processing: `refrigerant_charge(S, u; void, ports, piping, compressor)` (void fractions `Homogeneous`, `Zivi`, `RouhaniAxelsson`; plate channels and ports, lines, shell gas, oil), `charge_limits`, `min_room_area` (IEC 60335-2-40); `examples/charge.jl` | merged (#94) |
 | 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | merged (#95) |
-| 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | PR |
+| 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | merged (#96) |
+| 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -2066,3 +2067,55 @@ Whole seasons (run only, compile excluded): fixed 3 K 107 → 99 s (SCOP 5.4774 
 charge (Rouhani–Axelsson) 360 → 147 s, and the 16 °C bin that both earlier solvers missed is now
 found (inverter SCOP 5.007 → 5.009 with it; on/off 4.5445). A charge-input season now costs
 1.5 × a fixed-subcooling one (3.4 × before). The charge curve: identical, 5.7 → 2.1 s.
+
+## `feature/circulator` (11e, 2026-12-11)
+Question (user): the brine pump at low flow. Its efficiency was a constant 0.3 and the part-load
+optimum sat at the lowest flow of the grid (0.3 × design) from 4 °C up; real circulators do not run
+below a minimum speed (user), and their wire-to-water efficiency falls at low power.
+
+Data: Grundfos UPM GEO 25-85 180 (data booklet UPM2/UPM GEO/UPM2K, 2013, p. 39), the brine pump of
+ground-source units of this size (Nibe, Ecoforest): P1 5.7–87 W, EEI ≤ 0.23, eight curves (PWM 5 % =
+maximum … 88 % = minimum speed; PWM profile p. 8: variable 10–84 %, minimum speed to 91 %, standby
+above 95 %). The curves digitised exactly from the PDF's vector graphics (`pdftocairo -svg`, axes
+from the gridlines; checks: P1 at the ends 5.6 and 88.9 W against 5.7 and 87 W), resampled to 15
+points per curve (`examples/data/upm_geo_25_85.csv`). Shut-off heads 8.73 … 1.00 m: minimum speed
+≈ 0.34 of the maximum (affinity).
+
+Library (`src/pump.jl`): `Circulator`, `ConstantEfficiencyPump(η)`, `CatalogCirculator(name, curves)`
+(`read_circulator(path)`), `circulator_power(pump, V, Δp, ρ)` → `(P1, status, setting, η)`: head
+interpolated between the neighbouring curves at the flow, power with the same weight; `status`
+`:below_min_speed` / `:above_max_speed` outside. Catalog P1 for water (brine +5 % on the hydraulic
+part, not modelled). Tests (7): interpolation, the limits, the data file on a catalog point.
+Examples: `cycle_point(S, u; pump = BRINE_PUMP)` (the constant 0.3 by default: earlier results
+unchanged), the brine pump at the loop's total pressure drop (borehole + evaporator), issues
+"brine pump below its minimum speed" / "above its maximum speed" (invalid points); `pump` in
+`study_cycle_tb` and `part_load_season`, `flows` in `part_load_season` (`PUMP_FLOWS` 0.15–1.2).
+
+Along the loop's system curve (Tb 0 °C, half speed), UPM GEO against η = 0.3:
+| flow × design | 1.2 | 1.0 | 0.6 | 0.5 | 0.4 | 0.3 | 0.2 | 0.15 |
+|---|---|---|---|---|---|---|---|---|
+| head [m] | 9.4 | 6.3 | 3.5 | 2.9 | 2.3 | 1.7 | 1.2 | 0.9 |
+| η = 0.3 [W] | 175 | 97 | 33 | 23 | 14 | 8.0 | 3.6 | 2.1 |
+| UPM GEO [W] (efficiency) | above max | 74 (0.39) | 31 (0.32) | 24 (0.29) | 18 (0.25) | 12 (0.20) | 7.9 (0.14) | below min |
+The pump covers ≈ 0.17 … 1.1 × the design flow in this loop; the constant 0.3 overestimates the
+power at high flow and underestimates it at low flow (× 1.5 at 0.3, × 2.2 at 0.2).
+
+(a) Closed-cycle optimum (nominal), η 0.3 → UPM GEO: Vf* 0.94 → 0.97 / 0.52 → 0.58 / 0.44 → 0.48 at
+Tb 8 / 0 / −5 °C, COP1 +1.1 / 0.0 / −0.2 %.
+(b) Season (Stockholm bins, demand of the first case; 5.2 min for the three):
+| case | inverter SCOP | on/off SCOP | pump energy inv / on-off |
+|---|---|---|---|
+| η 0.3, flows ≥ 0.3 (as before) | 5.426 | 4.501 | 54 / 66 kWh |
+| η 0.3, flows ≥ 0.15 | 5.429 (+0.04 %) | 4.501 | 55 / 66 kWh |
+| UPM GEO 25-85, flows ≥ 0.15 | 5.397 (−0.54 %) | 4.517 (+0.35 %) | 74 / 89 kWh |
+- The minimum speed never binds: the optimal flow stays at ≥ 0.35 × design in every bin with either
+  pump (minimum ≈ 0.17). The grid's 0.3 was nearly not binding either: with the constant efficiency
+  the optimum in the warm bins is 0.35.
+- The catalog pump's poor efficiency at low power raises the inverter's optimal flow by ≈ 0.05
+  (0.35–0.6 × design over the season) and costs ≈ 20 kWh/year (−0.5 % SCOP); on/off gains (+0.35 %)
+  from the cheaper pump at high flow (optimum 0.6–0.7, 1.0 at 8 °C on a flat optimum).
+- Practical reading: at part load the brine pump runs at 0.35–0.6 × the design flow, near but above
+  its minimum speed (setting ≈ 0.55–0.8 between the maximum- and minimum-speed curves, Tb 0 °C); the optimal-flow result of the study
+  holds with a real circulator, shifted up by ≈ 0.05.
+- Caveats: one pump (sized for this loop: design flow at setting 0.19); the water-side pump keeps
+  the constant efficiency; catalog P1 for water.

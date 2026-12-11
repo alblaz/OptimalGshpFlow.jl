@@ -22,8 +22,8 @@ water_inlet(Tw_in::Real, Tb) = Tw_in
 water_inlet(f, Tb) = f(Tb)
 
 # one row of the flow sweep: the fields of the open study's rows used by `optimum` and `report_tb`
-function cycle_row(S, u, Vf)
-    c = cycle_point(S, u)
+function cycle_row(S, u, Vf; pump = BRINE_PUMP)
+    c = cycle_point(S, u; pump = pump)
     bs = borehole_solution(S.components.borehole, port_values(S, u, :borehole))
     return (Vf = Vf, Vs = Vf * DESIGN.Vs, Re = reynolds(bs, BRINE_PROPS), Rbstar = bs.Rbstar, Tb_out = bs.Tout, c..., COP2 = c.Q2 / (c.W + c.Ppump))
 end
@@ -44,7 +44,7 @@ function study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = ref
                         condensation = LongoJH(), bh = BOREHOLE, evaporator_phx = PHX, condenser_phx = CPHX,
                         ΔTsup = ΔTSUP, compressor_model = ConstantEfficiency(ηIS), ΔTsub = 0.0, log = devnull,
                         brine_htc = BRINE_HTC, water_htc = WATER_HTC, water_Vs = CONDENSER_DESIGN.Vs, valve = nothing,
-                        ignore = (), charge = nothing, void = RouhaniAxelsson())
+                        ignore = (), charge = nothing, void = RouhaniAxelsson(), pump = BRINE_PUMP)
     hp(Vf, Tb) = cycle_system(r; Vf = Vf, Tb = Tb, Tw_in = water_inlet(Tw_in, Tb), design = design, condensation = condensation, bh = bh,
                                evaporator_phx = evaporator_phx, condenser_phx = condenser_phx, ΔTsup = ΔTsup,
                                compressor_model = compressor_model, ΔTsub = ΔTsub, brine_htc = brine_htc, water_htc = water_htc,
@@ -62,7 +62,7 @@ function study_cycle_tb(r; Tbs = TBS, flows = FLOWS, Tw_in = TW_IN, design = ref
             x.ok || @warn "$(r.name): no closed cycle at $(x.λ) × design flow, Tb = $(s.λ - 273.15) °C"
         end
         # concrete rows (comprehension): the post-processing is inferred on the system type
-        rows = [cycle_row(hp(x.λ, s.λ), x.u, x.λ) for x in res if x.ok]
+        rows = [cycle_row(hp(x.λ, s.λ), x.u, x.λ; pump = pump) for x in res if x.ok]
         push!(out, (Tb = s.λ, rows = rows, COP1 = optimum(rows, :COP1; ignore = ignore),
                     COP2 = optimum(rows, :COP2; ignore = ignore)))
     end
