@@ -77,7 +77,10 @@ end
 # electronic valve opening (NaN without one, or for a thermostatic valve)
 _opening(S, u) = haskey(S.components, :valve) ? Float64(get(get(physical(S, u), :valve, (;)), :y, NaN)) : NaN
 
-# speed delivering the demand Q (Newton on Q1 ∝ speed, ≤ 6 steps, 0.1 %); nothing if no solution
+# speed delivering the demand Q (Newton on Q1 ∝ speed, ≤ 6 steps, 0.1 %), kept within `SPEED_RANGE`:
+# at a bound that cannot deliver Q, that point (the caller cycles or adds backup); nothing if no
+# solution. Unbounded, a small demand sent the first step far below the minimum speed (0.04 from 1 at
+# 15 °C), where a cycle with the charge as an input did not solve and the bin was lost.
 function speed_for(r, sc, Tb, Tw_in, Vf, Q, u0, opts = NO_VALVE; speed0 = 1.0)
     f, p = speed0, nothing
     for _ in 1:6
@@ -85,7 +88,9 @@ function speed_for(r, sc, Tb, Tw_in, Vf, Q, u0, opts = NO_VALVE; speed0 = 1.0)
         p === nothing && return nothing
         u0 = p.u
         abs(p.Q1 / Q - 1) < 1e-3 && return (speed = f, p...)
-        f *= Q / p.Q1
+        fn = clamp(f * Q / p.Q1, SPEED_RANGE...)
+        fn == f && return (speed = f, p...)            # at a bound
+        f = fn
     end
     return (speed = f, p...)
 end
