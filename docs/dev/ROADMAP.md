@@ -79,7 +79,7 @@ unconstrained solvers can be used.
 | 7b | `feature/charge-input` | charge as an input: `heatpump_cycle(…; charge = ChargeBalance(refrigerant, M))`, condenser outlet state an unknown (subcooling or flash gas, smooth complementarity), evaporator and condenser report their mass (`ChargeModel`, nodes `M_e`, `M_c`); `examples/charge_input.jl` | merged (#95) |
 | 7c | `perf/charge-reuse` | charge inventory without repeated property work (saturation once per pressure, condenser from its zones, lines and shell reported by the evaporator/condenser); examples' `cycle_solve`: Newton + backtracking (50) → TrustRegion | merged (#96) |
 | 11e | `feature/circulator` | brine pump from catalog curves: `CatalogCirculator`, `circulator_power` (speed range: below the minimum-speed curve invalid), Grundfos UPM GEO 25-85 digitised (`examples/data/upm_geo_25_85.csv`); part-load flows down to 0.15; `examples/circulator.jl` | merged (#97) |
-| D1 | `docs/data-sources` | data policy and the README's data-sources section (terms of every external source) | PR |
+| D1 | `docs/data-sources` | data policy and the README's data-sources section | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
@@ -2122,20 +2122,8 @@ Tb 8 / 0 / −5 °C, COP1 +1.1 / 0.0 / −0.2 %.
   the constant efficiency; catalog P1 for water.
 
 ## Data policy (`docs/data-sources`, 2026-12-11)
-User decision: be careful with the terms of every external data source. Manufacturer data sheets are
-publicly available but copyrighted (not public domain); factual values cited are normally fine,
-documents, figures and bulk extraction from manufacturer databases (EU database right) are not.
-Rule for every branch: before adding external data, state its source and terms (licence, copyright,
-website terms) and flag uncertainty; commit only factual values with source, page and method in the
-file or docstring; never the PDFs, figures or text (`assets/docs/` stays gitignored); no scraping of
-manufacturer databases; prefer openly licensed sources. The README's "Data sources" lists every
-source and its terms (update it with new data).
-Audit (2026-12-11): CoolProp and Clapeyron (MIT); SMHI (CC BY 4.0, attributed); Grundfos UPM GEO
-curves (© Grundfos, no specific literature terms found); Danfoss ETS 6 / TD 1 / EKD 316 (© Danfoss,
-website terms: no copy or adaptation of documents or databases without written permission, personal
-non-commercial use; we hold a few cited values and fitted constants); Copeland ZB12KCU fit (data from
-Emerson's selection software through a KTH bachelor thesis; citation corrected: E. Byström 2018,
-supervisor J. Claesson, previously "Byström & Claesson"); Modelica Buildings heating curve (BSD-3,
-reimplemented); correlations from cited papers. Open: written permission from Danfoss and Grundfos
-would remove any doubt before a publication (the user's decision); the Byström thesis was not found
-in DiVA (provenance of the PDF in `assets/docs/` to note).
+User decision: be careful with the terms of every external data source. Before adding external
+data, check its terms; commit only open data and cited factual values; never documents, figures or
+text; no extraction from manufacturer databases. Manufacturer-derived parameters go to private
+data (`feature/private-data`), with generic defaults in the package. The details of private
+sources are kept with the private data, not in the repository.
