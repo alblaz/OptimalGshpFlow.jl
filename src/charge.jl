@@ -250,6 +250,17 @@ Base.@kwdef struct PlatePorts{T <: Real}
     t::T = 0.0004
 end
 port_volume(pp::PlatePorts, phx::PlateHeatExchanger) = π / 4 * pp.d^2 * phx.np * (phx.b + pp.t)
+"""
+    port_flow(pp::PlatePorts, m) -> (G, flow)
+
+Mass flux and flow context of a port column for [`void_fraction`](@ref): horizontal (the columns
+run through the plate stack, normal to the plates), `Dh` the port diameter, the mass flux at the
+port mouth (all the flow; it falls to zero along the column as the channels take it). Not the
+channels' direction: in a down-flow condenser a drift model holds vapour stagnant in the channels
+as `x → 0⁺` (Bhagwat–Ghajar: α ≈ 0.9 at G ≈ 5), which in the outlet port made the inventory jump
+as the outlet turned two-phase.
+"""
+port_flow(pp::PlatePorts, m) = (m / (π / 4 * pp.d^2), (dir = 0, b = NaN, ϕ = NaN, Dh = pp.d))
 
 """
     RefrigerantLine(L, D)

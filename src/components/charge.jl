@@ -19,9 +19,10 @@ function _evaporator_inventory(c::Evaporator, xs, pe, hei, T_suc, m, model::Char
     ρ_suc = ρ_pT(r, pe, T_suc; phase = :vapor)
     tp = piping.twophase
     fl = plate_flow(phx, 1)                             # evaporation upward (inlet at the bottom)
+    Gp, pfl = port_flow(model.ports, m)                 # port columns: horizontal
     hx = (twophase = xs * V * twophase_density(void, sat, x_in, one(x_in), G, fl),
           superheat = (1 - xs) * V * (sat[2] + ρ_suc) / 2,
-          ports = Vp * (twophase_density(void, sat, x_in, x_in, G, fl) + ρ_suc))
+          ports = Vp * (twophase_density(void, sat, x_in, x_in, Gp, pfl) + ρ_suc))
     lines = (twophase = line_volume(tp) * twophase_density(void, sat, x_in, x_in, line_mass_flux(tp, m), line_flow(tp)),
              suction = line_volume(piping.suction) * ρ_suc)
     return (hx = hx, lines = lines, shell = model.compressor.V_shell * ρ_suc)
@@ -38,7 +39,7 @@ function _condenser_inventory(c::Condenser, xd, z, pc, m, model::ChargeModel)
     G = channel_mass_flux(phx, m)
     ρ_dis = ρ_pT(r, pc, z.Tdis; phase = :vapor)
     fl = plate_flow(phx, -1)                            # condensation downward (vapour in at the top)
-    ρ_out = twophase_density(void, sat, z.x_out, z.x_out, G, fl)
+    ρ_out = twophase_density(void, sat, z.x_out, z.x_out, port_flow(model.ports, m)...)   # port columns: horizontal
     lq = piping.liquid
     hx = (desuperheat = xd * V * (ρ_dis + sat[2]) / 2,
           condensation = (1 - xd) * (1 - z.ysub) * V * twophase_density(void, sat, one(xd), z.x_out, G, fl),
