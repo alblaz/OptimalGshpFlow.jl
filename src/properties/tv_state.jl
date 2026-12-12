@@ -120,3 +120,84 @@ function _has_superancillary(pure, Ttriple, Tc)
     end
     return true
 end
+
+########################
+# vapour flashes (T, v) #
+########################
+
+# Helmholtz energy of a (T, v) state and its first and second derivatives (one `∂2f`, ≈ 0.5 µs):
+# molar pressure, enthalpy and entropy and their partial derivatives in T and v
+# (∂h/∂T)_v = cv + v (∂p/∂T)_v, (∂h/∂v)_T = T (∂p/∂T)_v + v (∂p/∂v)_T, (∂s/∂T)_v = cv/T,
+# (∂s/∂v)_T = (∂p/∂T)_v (Maxwell)
+function _tv_derivatives(r::ClapeyronRefrigerant, T, v)
+    H, g, A = Clapeyron.∂2f(r.eos, v, T, r.z)
+    p, s = -g[1], -g[2]
+    p_v, p_T, cv = -H[1, 1], -H[1, 2], -T * H[2, 2]
+    return (p = p, h = A + T * s + p * v, s = s, p_T = p_T, p_v = p_v,
+            h_T = cv + v * p_T, h_v = T * p_T + v * p_v, s_T = cv / T, s_v = p_T)
+end
+
+"""
+    vapour_Tv_flash(r::ClapeyronRefrigerant, p, y, kind::Symbol; n = 6) -> (T, v)
+
+Superheated vapour (pure fluid) at pressure `p` and specific enthalpy (`kind = :h`, [J/kg]) or
+entropy (`:s`, [J/kg/K]) `y`: temperature [K] and molar volume [m³/mol]. Newton in (T, ln v) on the
+explicit Helmholtz derivatives, from the saturated vapour at `p` ([`saturation_dew`](@ref)), `n`
+steps (quadratic convergence: machine precision in 4–5 for discharge states; the last steps carry
+the exact derivatives for AD). No inner volume solve, unlike `h_pT`, `h_ps` (≈ 5 µs against 27–31 µs
+for R290). Below the dew point (a solver iterate) the temperature continues linearly along the
+isobar with the saturated vapour's `cp` (`T_dew exp(Δs/cp)` for the entropy), at the dew volume.
+"""
+function vapour_Tv_flash(r::ClapeyronRefrigerant, p, y, kind::Symbol; n = 6)
+    Td, vd = saturation_dew(r, p)
+    T, lv = Td, log(vd)
+    ym = y * r.M                                            # molar
+    # below the dew point (a solver iterate): continue linearly in T along the isobar, with the
+    # saturated vapour's cp (or cp/T): C¹ at the dew point, no metastable states
+    q0 = _tv_derivatives(r, Td, vd)
+    yd = kind === :h ? q0.h : q0.s
+    if ym < yd
+        cp = q0.h_T - q0.h_v * q0.p_T / q0.p_v               # (∂h/∂T)_p
+        return (kind === :h ? Td + (ym - yd) / cp : Td * exp((ym - yd) / cp)), vd
+    end
+    for _ in 1:n
+        v = exp(lv)
+        q = _tv_derivatives(r, T, v)
+        f1 = q.p - p
+        f2, a21, a22 = kind === :h ? (q.h - ym, q.h_T, q.h_v * v) : (q.s - ym, q.s_T, q.s_v * v)
+        a11, a12 = q.p_T, q.p_v * v
+        det = a11 * a22 - a12 * a21
+        T -= (a22 * f1 - a12 * f2) / det
+        lv -= (a11 * f2 - a21 * f1) / det
+    end
+    return T, exp(lv)
+end
+
+"""
+    vapour_props_pT(r, p, T) -> (ρ, μ, λ, cp)
+
+Density, viscosity, thermal conductivity and isobaric heat capacity of a vapour at `(p, T)`: one
+volume solve for a `ClapeyronRefrigerant` (then explicit in (T, v)), four `_pT` calls otherwise.
+"""
+function vapour_props_pT(r::ClapeyronRefrigerant, p, T)
+    v = volume_pT(r, p, T; phase = :vapor)
+    return (ρ_Tv(r, T, v), μ_Tv(r, T, v), λ_Tv(r, T, v), cp_Tv(r, T, v))
+end
+vapour_props_pT(r::AbstractRefrigerant, p, T) =
+    (ρ_pT(r, p, T; phase = :vapor), μ_pT(r, p, T; phase = :vapor), λ_pT(r, p, T; phase = :vapor), cp_pT(r, p, T; phase = :vapor))
+
+"""
+    saturated_props(r, p) -> (; Td, Tb, hd, hb, ρd, ρb, cpb)
+
+Dew and bubble temperatures, enthalpies and densities and the saturated liquid's isobaric heat
+capacity at the pressure `p`: one saturation evaluation for a pure `ClapeyronRefrigerant` (the rest
+explicit in (T, v): ≈ 4 µs against ≈ 3 µs per separate call), the separate calls otherwise.
+"""
+saturated_props(r::ClapeyronRefrigerant, p) = ispure(r) ? _saturated_props_pure(r, p) : _saturated_props(r, p)
+saturated_props(r::AbstractRefrigerant, p) = _saturated_props(r, p)
+function _saturated_props_pure(r::ClapeyronRefrigerant, p)
+    T, vl, vv = _saturation_temperature_pure(r, p)
+    return (Td = T, Tb = T, hd = h_Tv(r, T, vv), hb = h_Tv(r, T, vl), ρd = r.M / vv, ρb = r.M / vl, cpb = cp_Tv(r, T, vl))
+end
+_saturated_props(r, p) = (Td = T_dew(r, p), Tb = T_bubble(r, p), hd = h_dew(r, p), hb = h_bubble(r, p), ρd = ρ_dew(r, p),
+                          ρb = ρ_bubble(r, p), cpb = cp_bubble(r, p))

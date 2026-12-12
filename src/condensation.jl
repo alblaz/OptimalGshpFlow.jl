@@ -125,9 +125,10 @@ and `h_g` the vapour flowing alone (Wanniarachchi), at the mean quality.
 """
 function condensation_htc(model::Longo2010, r::AbstractRefrigerant, phx::PlateHeatExchanger, m, p, x_in, x_out, q;
                           L = phx.L)
-    ρl, ρv = ρ_bubble(r, p), ρ_dew(r, p)
-    μl, λl, cpl = μ_bubble(r, p), λ_bubble(r, p), cp_bubble(r, p)
-    Δh_lv = h_dew(r, p) - h_bubble(r, p)
+    sat = saturated_props(r, p)
+    ρl, ρv = sat.ρb, sat.ρd
+    μl, λl, cpl = μ_bubble(r, p), λ_bubble(r, p), sat.cpb
+    Δh_lv = sat.hd - sat.hb
     G = channel_mass_flux(phx, m)
     dh = 2phx.b
     hg = nusselt_film_htc(λl, ρl, μl, Δh_lv, L, q)
@@ -149,9 +150,10 @@ Silver–Bell–Ghaly correction of blends, `J_H` and `Re_eq` at the mean qualit
 """
 function condensation_htc(model::LongoJH, r::AbstractRefrigerant, phx::PlateHeatExchanger, m, p, x_in, x_out, q;
                           L = phx.L)
-    ρl, ρv = ρ_bubble(r, p), ρ_dew(r, p)
-    μl, λl, cpl = μ_bubble(r, p), λ_bubble(r, p), cp_bubble(r, p)
-    Δh_lv = h_dew(r, p) - h_bubble(r, p)
+    sat = saturated_props(r, p)
+    ρl, ρv = sat.ρb, sat.ρd
+    μl, λl, cpl = μ_bubble(r, p), λ_bubble(r, p), sat.cpb
+    Δh_lv = sat.hd - sat.hb
     G = channel_mass_flux(phx, m)
     dh = 2phx.b
     xm = (x_in + x_out) / 2

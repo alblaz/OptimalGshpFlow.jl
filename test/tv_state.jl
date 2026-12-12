@@ -48,6 +48,42 @@ using ForwardDiff
     end
 end
 
+@testset "vapour (T, v) flashes, saturated properties" begin
+    r = ClapeyronRefrigerant("R290")
+    OG = OptimalGshpFlow
+    pc, pe = 13.5e5, 3.9e5
+    # (T, v) flash against the (p, T) functions, discharge-like states
+    for T in (T_dew(r, pc) + 0.5, 340.0, 375.0)
+        h, s = h_pT(r, pc, T; phase = :vapor), s_pT(r, pc, T; phase = :vapor)
+        Tf, vf = OG.vapour_Tv_flash(r, pc, h, :h; n = 5)
+        @test isapprox(Tf, T; rtol = 1e-12) && isapprox(vf, volume_pT(r, pc, T; phase = :vapor); rtol = 1e-10)
+        @test OG.vapour_h_ps(r, pc, s) ≈ h rtol = 1e-12
+    end
+    # isentropic compression from a suction state: as Clapeyron's p–s flash
+    s = s_pT(r, pe, 268.0; phase = :vapor)
+    @test OG.vapour_h_ps(r, pc, s) ≈ h_ps(r, pc, s; phase = :vapor) rtol = 1e-11
+    # below the dew point (solver iterates): linear in h with the dew cp, C¹ at the dew point
+    hd, Td = h_dew(r, pc), T_dew(r, pc)
+    @test OG.vapour_T_ph(r, pc, hd - 100) ≈ Td - 100 / cp_dew(r, pc) rtol = 1e-10
+    @test isapprox(dderivative(h -> OG.vapour_T_ph(r, pc, h), hd - 1e-3), dderivative(h -> OG.vapour_T_ph(r, pc, h), hd + 1e-3); rtol = 1e-4)
+    # AD through the flash (in h and in p) against central differences
+    h = h_pT(r, pc, 345.0; phase = :vapor)
+    @test isapprox(dderivative(q -> OG.vapour_T_ph(r, pc, q), h),
+                   (OG.vapour_T_ph(r, pc, h + 1) - OG.vapour_T_ph(r, pc, h - 1)) / 2; rtol = 1e-6)
+    @test isapprox(dderivative(q -> OG.vapour_T_ph(r, q, h), pc),
+                   (OG.vapour_T_ph(r, pc + 10, h) - OG.vapour_T_ph(r, pc - 10, h)) / 20; rtol = 1e-6)
+    # dew temperature: exact inversion of the superancillary, dT/dp by AD
+    @test p_sat(r, T_dew(r, pc)) ≈ pc rtol = 1e-14
+    @test isapprox(dderivative(q -> T_dew(r, q), pc), (T_dew(r, pc + 10) - T_dew(r, pc - 10)) / 20; rtol = 1e-6)
+    # one saturation evaluation gives the separate calls
+    sat = OG.saturated_props(r, pc)
+    ref = (T_dew(r, pc), T_bubble(r, pc), h_dew(r, pc), h_bubble(r, pc), ρ_dew(r, pc), ρ_bubble(r, pc), cp_bubble(r, pc))
+    @test all(isapprox.(values(sat), ref; rtol = 1e-12))
+    # vapour properties from one volume solve
+    @test all(isapprox.(OG.vapour_props_pT(r, pc, 340.0), (ρ_pT(r, pc, 340.0; phase = :vapor), μ_pT(r, pc, 340.0; phase = :vapor),
+                                                         λ_pT(r, pc, 340.0; phase = :vapor), cp_pT(r, pc, 340.0; phase = :vapor)); rtol = 1e-10))
+end
+
 @testset "explicit saturation at T (superancillaries)" begin
     for f in ("R290", "R32", "R1234yf", "R134a")
         r = ClapeyronRefrigerant(f)
