@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-11 (feature/plate-void-fraction, 7d).
+Last updated: 2026-12-12 (docs/effect-ledger: effect sizes, next steps).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -85,13 +85,55 @@ unconstrained solvers can be used.
 | D4 | `feature/generic-scroll` | generic scroll compressor (Cuevas et al. 2010 parameters), `with_displacement`; the manufacturer fit as private data; examples' `scroll_model(r; base)`, `part_load_season(…; scroll)` | PR |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
-| 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile | |
-| 8 | `spike/dynamic-vs-steady` | is a dynamic model needed for robustness? coupling to a dynamic borehole model (warm starts, see below) | |
+| 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile: the simplified cycle in MTK (compile, run, robustness), most natural at the dynamic steps | low priority (user, 2026-12-12) |
+| 8 | dynamic model (D0–D3) | see Next steps (2026-12-12): simplified cycle first, then evaporator + valve dynamics (hunting) | planned |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
 B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the reduced pressure
 `pr_min` read as Pa (1e-2 Pa) instead of a pressure.
+
+## Next steps (2026-12-12)
+After 7d (#102). User directions (2026-12-12):
+1. **Effect sizes** (`docs/effect-ledger`, this branch): `docs/dev/effects.md`, every effect studied,
+   its size, when it matters and the simplest adequate model; keep it current with each branch
+   (low-relevance effects too: they define what a simplified model may drop).
+2. **Simplified cycle** (`feature/simplified-cycle`): from the ledger, the leanest closed cycle that
+   keeps the dominant effects (fixed subcooling, no refrigerant Δp, constant-efficiency pumps, no
+   charge balance; scroll with speed, heating curve), checked against the full model on the
+   optimal-flow study and the season (error, solve and compile time, convergence). The starting
+   point of the dynamic model and of the MTK spike.
+3. **Dynamic model, step by step** (user: real heat pumps show long transients; a dynamic model may
+   be more robust, a smooth evolution from an initial state; start simple). The long transients
+   come from the heat exchangers, where most of the mass is; the valve is the actuator; at low
+   evaporating temperature units can hunt (oscillate around an operating point without settling).
+   - D1 evaporator + valve: dynamic moving-boundary evaporator (refrigerant mass and energy per zone,
+     wall and brine capacities; Jensen, Bonilla, Graber in `assets/docs/`) with an expansion valve:
+     thermostatic (bulb lag) and electronic (PI superheat control, as controllers typically run;
+     check what EKD-type controllers do); boundary conditions from the steady cycle (suction
+     pressure from the compressor, condensing pressure fixed). Question: does it hunt at low
+     evaporating temperature, and with which valve and settings? Check the steady limit against
+     the current evaporator.
+   - D2 closed cycle: condenser dynamics, compressor quasi-steady, charge redistribution (the charge
+     inventory of 7/7b/7d), start-up and on/off cycling (cycling losses, not quantified yet).
+   - D3 zone switching (Bonilla), D4 the dynamic borehole (ILS of 8b, already coupled explicitly).
+   - Robustness has to be shown, not assumed: in step 6 `PseudoTransient` (artificial dynamics) did
+     not help (0/60 with defaults); a physical model gives physical paths, to be measured against
+     the steady solves.
+   Tools: mass-matrix DAE (OrdinaryDiffEq, Rodas/FBDF), the residuals are already AD-generic.
+4. **Documentation** (own track, one branch per part): Documenter.jl site (the package is public:
+   deploy to GitHub Pages from CI), heavy on the heat pump, complete but simple (one short page per
+   topic; equations, ranges and references; derivations only where no paper gives them): getting
+   started (one tutorial); heat pump (components and the cycle, compressor, evaporator with moving
+   boundary and ε-NTU with glide from mixtures and pressure drop, condenser, valves, heat transfer
+   and pressure drop correlations, fluid properties: interface, CoolProp, Clapeyron; refrigerant
+   charge); borehole and ground, heating curve; solving (bounded variables, continuation,
+   validity); modelling choices (`effects.md`); API reference from the docstrings. The user's draft
+   report (`assets/docs/Optimal_flow_model.pdf`) for inspiration only: check every equation
+   against the code.
+5. **MTK** (low priority): after the simplified cycle, starting from it.
+Order (user, 2026-12-12): 1 → 2 → 3 (D1 first), documentation in parallel once 1 is merged; borehole
+sizing (step 10) and further model refinements later.
 
 ## Next steps (2026-12-09)
 Focus on the heat pump model (user, 2026-12-08; borehole sizing, step 10, postponed). Missing, in the
