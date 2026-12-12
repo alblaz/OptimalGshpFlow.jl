@@ -125,16 +125,18 @@ function vapour_T_ph(r::AbstractRefrigerant, p, h)
     end
     return T
 end
+# pure fluid with Clapeyron: the (T, v) flash (≈ 5 against 27 µs), linear in h below the dew point
+vapour_T_ph(r::ClapeyronRefrigerant{<:Any, <:Any, <:Any, Pure}, p, h) = vapour_Tv_flash(r, p, h, :h; n = 5)[1]
 
 # zone quantities shared by the residuals and the post-processing
 function _condenser_zones(c::Condenser, x, p)
     r, sf, phx = c.refrigerant, c.secondaryfluid, c.plateheatexchanger
     pc, m = p.pc, p.m
-    Td, Tb = T_dew(r, pc), T_bubble(r, pc)
-    hd, hb = h_dew(r, pc), h_bubble(r, pc)
+    sat = saturated_props(r, pc)
+    Td, Tb, hd, hb = sat.Td, sat.Tb, sat.hd, sat.hb
     Tdis = vapour_T_ph(r, pc, p.h_in)
     wprops(T) = (sf.ρ(T), sf.μ(T), sf.λ(T), sf.cp(T))
-    sub = _subcooling_zone(c.charge, c.ΔTsub, c, x, p, Tb, hb, hd, wprops)
+    sub = _subcooling_zone(c.charge, c.ΔTsub, c, x, p, sat, wprops)
     # condensation zone: water from Tw_ci (Tw_in, or Tw_s after the subcooling zone) to Tw_m
     Tw_ci, fc = sub.Tw_ci, sub.fc
     Twc = (Tw_ci + x.Tw_m) / 2
@@ -152,9 +154,8 @@ function _condenser_zones(c::Condenser, x, p)
     Cwd = sf.ρ(Twd) * sf.cp(Twd) * c.Vs
     hwd = h_plate(c.secondary_htc, c.Vs, phx, wprops(Twd))
     Tv = (Tdis + Td) / 2
-    ρv = ρ_pT(r, pc, Tv; phase = :vapor)
-    hrd = h_platehex_wanniarachchi(m / ρv, phx, (ρv, μ_pT(r, pc, Tv; phase = :vapor), λ_pT(r, pc, Tv; phase = :vapor),
-                                                cp_pT(r, pc, Tv; phase = :vapor)))
+    vprops = vapour_props_pT(r, pc, Tv)
+    hrd = h_platehex_wanniarachchi(m / vprops[1], phx, vprops)
     Ud = inv(inv(hwd) + inv(hrd))
     NTUd = Ud * phx.A * x.xd / Cwd
     Crd = m * (p.h_in - hd) / max(Tdis - Td, 1e-6)        # mean vapour capacity
@@ -169,13 +170,14 @@ end
 # subcooling zone (counter-flow, liquid against the water entering at Tw_in): none, or its U value,
 # capacities, NTU (water side) and effectiveness; fc is the share of the remaining area left to the
 # condensation zone, Tw_ci the water temperature where it enters the condensation zone
-_subcooling_zone(::Nothing, ΔTsub, c, x, p, Tb, hb, hd, wprops) =
-    (_subcooling_zone(ΔTsub, c, x, p, Tb, hb, wprops)..., x_out = zero(x.xd), ysub = _ysub(x))
+_subcooling_zone(::Nothing, ΔTsub, c, x, p, sat, wprops) =
+    (_subcooling_zone(ΔTsub, c, x, p, sat, wprops)..., x_out = zero(x.xd), ysub = _ysub(x))
 _ysub(x) = haskey(x, :ysub) ? x.ysub : zero(x.xd)
-_subcooling_zone(::Nothing, c, x, p, Tb, hb, wprops) = (Tw_ci = p.Tw_in, fc = one(x.xd), h_out = hb, T_out = Tb, zone = nothing)
-function _subcooling_zone(ΔTsub::Real, c, x, p, Tb, hb, wprops)
+_subcooling_zone(::Nothing, c, x, p, sat, wprops) = (Tw_ci = p.Tw_in, fc = one(x.xd), h_out = sat.hb, T_out = sat.Tb, zone = nothing)
+function _subcooling_zone(ΔTsub::Real, c, x, p, sat, wprops)
     r, sf, phx, pc, m = c.refrigerant, c.secondaryfluid, c.plateheatexchanger, p.pc, p.m
-    ρl, μl, λl, cpl = ρ_bubble(r, pc), μ_bubble(r, pc), λ_bubble(r, pc), cp_bubble(r, pc)
+    Tb, hb = sat.Tb, sat.hb
+    ρl, μl, λl, cpl = sat.ρb, μ_bubble(r, pc), λ_bubble(r, pc), sat.cpb
     Tws = (p.Tw_in + x.Tw_s) / 2
     Cw = sf.ρ(Tws) * sf.cp(Tws) * c.Vs
     hw = h_plate(c.secondary_htc, c.Vs, phx, wprops(Tws))
@@ -236,9 +238,10 @@ the far ends of the integrated profiles and the solution (`Td`, `Tw_m`, `Tw_in`)
 """
 # charge as an input: outlet state y, the subcooling zone explicit (duty ṁ cp_l ΔTsub, water heated
 # by it, area from the inverted counter-flow ε-NTU), or flash gas at the outlet quality x_out
-function _subcooling_zone(::ChargeModel, ε, c, x, p, Tb, hb, hd, wprops)
+function _subcooling_zone(::ChargeModel, ε, c, x, p, sat, wprops)
     r, sf, phx, pc, m = c.refrigerant, c.secondaryfluid, c.plateheatexchanger, p.pc, p.m
-    ρl, μl, λl, cpl = ρ_bubble(r, pc), μ_bubble(r, pc), λ_bubble(r, pc), cp_bubble(r, pc)
+    Tb, hb, hd = sat.Tb, sat.hb, sat.hd
+    ρl, μl, λl, cpl = sat.ρb, μ_bubble(r, pc), λ_bubble(r, pc), sat.cpb
     ΔTsub = _smoothplus(x.y, ε)
     x_out = cpl * _smoothplus(-x.y, ε) / (hd - hb)
     Qs = m * cpl * ΔTsub
