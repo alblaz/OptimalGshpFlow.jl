@@ -186,7 +186,11 @@ end
 # exact, see saturation_T), otherwise Clapeyron's solver. Clapeyron 0.6.30
 # saturation_temperature returns NaN for R744 at every pressure.
 function _saturation_temperature_pure(r::ClapeyronRefrigerant, p)
-    r.superancillary || return Clapeyron.saturation_temperature(r.eos, p)
+    if !r.superancillary
+        F = typeof(float(p))
+        T, vl, vv = Clapeyron.saturation_temperature(r.eos, p)
+        return convert(F, T), convert(F, vl), convert(F, vv)
+    end
     T = _T_sat_superanc(r, p)
     _, vl, vv = saturation_T(r, T)
     return T, vl, vv
