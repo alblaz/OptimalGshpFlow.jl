@@ -95,6 +95,25 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     dxd = zeros(8); xd[6] += 1.0; dynamics!(dxd, xd, Ld, 0.0)
     @test dxd[6] ≈ -1 / 5 && dxd[7] ≈ 1 / 5 && dxd[8] == 0                # lags θ/n = 5 s
 
+    # suction line: the bulb on the pipe wall, the vapour exchanging with it (Gnielinski at the flow)
+    sl = SuctionLine(n = 2)
+    Lp = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txv, pc = pc, h_in = h_in, Ts_in = t -> Ts0,
+                             speed = t -> 1.0, delay = sl)
+    @test dynamic_state_names(Lp) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_p1, :T_p2, :T_bulb)
+    xp2 = [xs[1:5]; xs[6]; xs[6]; xs[6]]
+    rp = zeros(8); steady_residual!(rp, xp2, Lp)
+    @test maximum(abs, rp) < 1e-10
+    xp2[6] -= 1.0; xp2[7] -= 2.0
+    dxp = zeros(8); dynamics!(dxp, xp2, Lp, 0.0)
+    lsp = loop_state(Lp, xp2, 0.0)
+    ρv, μv, λv, cpv = OG.vapour_props_pT(r, xs[1], lsp.Tout)
+    hp = OG.nusselt_circularpipe(4lsp.m_out / (π * sl.D * μv), μv * cpv / λv) * λv / sl.D
+    a = exp(-hp * π * sl.D * sl.L / 2 / (lsp.m_out * cpv))
+    Tv1 = xp2[6] + (lsp.Tout - xp2[6]) * a
+    @test dxp[6] ≈ lsp.m_out * cpv * (lsp.Tout - Tv1) / (pipe_heat_capacity(sl) / 2) rtol = 1e-10
+    @test dxp[7] ≈ lsp.m_out * cpv * (Tv1 - (xp2[7] + (Tv1 - xp2[7]) * a)) / (pipe_heat_capacity(sl) / 2) rtol = 1e-10
+    @test dxp[8] ≈ (xp2[7] - xp2[8]) / txv.τ && sensor_time_constant(Lp, xp2, 0.0) ≈ pipe_heat_capacity(sl) / (hp * π * sl.D * sl.L)
+
     # superheat zone in cells: steady state close to one zone (same ε-NTU per cell), at rest there,
     # the mass matrix's balances (total and per cell) along dx/dt away from it
     de3 = DynamicEvaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = phx, Vs = 3e-4, G_void = 8.0, cells = 3)

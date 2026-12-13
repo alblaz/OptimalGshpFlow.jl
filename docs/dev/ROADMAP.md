@@ -2437,3 +2437,19 @@ candidates the suction pipe wall between evaporator and bulb (series thermal lag
 h ∝ ṁ^0.8: computable and flow-dependent), the bulb, and the lumped two-phase zone (front over the
 wall). Tests: 3-cell steady state, at rest there, total and per-cell mass-matrix balances (33 tests,
 31 s: + 10 s for the N = 3 compile).
+Suction line (`SuctionLine`, same branch): the bulb or sensor on the suction pipe wall (1/2" copper,
+0.3 m; insulated; n wall segments; vapour quasi-steady, Gnielinski at the current flow);
+`sensor_time_constant` = C/(hA). Results (example machine, default PI τs 10 s):
+- τ_pipe 5.4 s at the reference point (C 31 J/K); grows at low flow: 5.3 → 7.5 s for brine inlet
+  −2.3 → −14.3 °C (Te −9 → −20 °C, ṁ −31 %).
+- Linear: all stable. TXV ×1–8, τ 20/40 s: least-damped −0.051 … −0.079 s⁻¹ (without the pipe
+  ≈ −0.2), periods 27–107 s; PI Kp 0.02–0.2: stable (slowest mode real, −0.015 s⁻¹). At low Te the
+  TXV margin shrinks (×8, τ 20: −0.051 → −0.041 s⁻¹ from −2.3 to −14.3 °C brine): the trend of
+  the observation, not the instability.
+- Nonlinear: TXV ×8, τ 20, brine −14.3 °C, step −3 K: floods 24 s (x_out 0.55), settles, no limit
+  cycle.
+So the physical lags in the model (evaporator ≈ 1 + 4 s, pipe 5–8 s, bulb or sensor) give stable,
+less damped loops; hunting needs a dead time of 10–20 s or a mechanism not modelled: the minimum
+stable superheat (gain rising sharply at low superheat, droplets at the outlet), the two-phase zone
+(one lumped wall), the closed cycle (condensing pressure, D2). Tests: suction-line rates against the
+hand formula, at rest, time constant (38 tests, 25 s).

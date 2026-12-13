@@ -142,12 +142,57 @@ phase lag). Stands also for the distributed lag of the superheat zone that two l
 (superheat responses of evaporators: first order plus a dead time of seconds to tens of seconds).
 `SensorDelay(0.0; n = 0)`: none. States `T_d1 … T_dn`.
 """
-struct SensorDelay{N, T <: Real}
+abstract type SensorPath end
+struct SensorDelay{N, T <: Real} <: SensorPath
     θ::T
 end
 SensorDelay(θ; n::Int = 4) = (n >= 0 && (n == 0 || θ > 0)) ? SensorDelay{n, typeof(float(θ))}(float(θ)) :
     throw(ArgumentError("SensorDelay: n ≥ 0, θ > 0 with lags"))
 n_delay_states(::SensorDelay{N}) where {N} = N
+
+"""
+    SuctionLine(; L = 0.3, D = 0.0111, t = 0.0008, ρw = 8960.0, cw = 385.0, n = 1)
+
+The suction pipe between the evaporator outlet and the bulb or sensor (strapped on it): inner
+diameter `D`, wall thickness `t` [m], length `L` [m], wall density `ρw` and specific heat `cw`
+(copper), insulated outside, in `n` wall segments (states `T_p1 … T_pn`). The vapour is quasi-steady
+(residence time ≪ 1 s) and exchanges with the wall by forced convection at the current flow
+(Gnielinski, [`nusselt_circularpipe`](@ref), vapour at the evaporator outlet): the bulb or sensor
+reads the wall at the end, a thermal lag ≈ ρw cw t / h that grows at low flow (h ∝ ṁ^0.8). The
+default: 1/2" copper (12.7 × 0.8 mm), bulb 0.3 m downstream.
+"""
+struct SuctionLine{N, T <: Real} <: SensorPath
+    L::T
+    D::T
+    t::T
+    ρw::T
+    cw::T
+end
+SuctionLine(; L = 0.3, D = 0.0111, t = 0.0008, ρw = 8960.0, cw = 385.0, n::Int = 1) =
+    n >= 1 ? SuctionLine{n, Float64}(Float64(L), Float64(D), Float64(t), Float64(ρw), Float64(cw)) :
+    throw(ArgumentError("SuctionLine: n ≥ 1"))
+n_delay_states(::SuctionLine{N}) where {N} = N
+"Heat capacity [J/K] of the wall of a [`SuctionLine`](@ref)."
+pipe_heat_capacity(l::SuctionLine) = l.ρw * l.cw * π * ((l.D + 2l.t)^2 - l.D^2) / 4 * l.L
+# inside heat transfer coefficient of the vapour at (p, T), flow m
+function _pipe_htc(l::SuctionLine, r, p, T, m)
+    ρ, μ, λ, cp = vapour_props_pT(r, p, T)
+    Re = 4 * m / (π * l.D * μ)
+    return nusselt_circularpipe(Re, μ * cp / λ) * λ / l.D, cp
+end
+"""
+    sensor_time_constant(s::EvaporatorValveLoop, x, t) -> τ [s]
+
+Thermal time constant of the suction pipe wall at the sensor, `C / (h A)` at the state `x` (zero
+without a [`SuctionLine`](@ref)).
+"""
+sensor_time_constant(s, x, t) = _sensor_tc(s.delay, s, x, t)
+_sensor_tc(::SensorDelay, s, x, t) = 0.0
+function _sensor_tc(l::SuctionLine, s, x, t)
+    ls = loop_state(s, x, t)
+    h, _ = _pipe_htc(l, s.evaporator.refrigerant, x[1], ls.Tout, ls.m_out)
+    return pipe_heat_capacity(l) / (h * π * l.D * l.L)
+end
 
 """
     EvaporatorValveLoop(; evaporator, compressor, valve, pc, h_in, Ts_in, speed, delay = SensorDelay(0.0; n = 0))
@@ -156,7 +201,8 @@ The dynamic evaporator ([`DynamicEvaporator`](@ref)) between its expansion valve
 [`BulbTXV`](@ref) or [`PIValve`](@ref)), fed with liquid of enthalpy `h_in` at the fixed condensing
 pressure `pc`, and a [`ScrollCompressor`](@ref) `compressor` drawing the outlet vapour at the relative
 speed `speed(t)`; brine inlet temperature `Ts_in(t)` [K]. Inputs are functions of time [s]. The bulb
-or sensor sees the outlet temperature through `delay` ([`SensorDelay`](@ref)).
+or sensor sees the outlet temperature through `delay`: a generic dead time ([`SensorDelay`](@ref))
+or the suction pipe it is strapped on ([`SuctionLine`](@ref)).
 
 States `x` (`dynamic_state_names`): `p` [Pa], `ξ` (two-phase share of the plate length), the
 superheat cells' outlet enthalpies (`h_1 …`, `h_out`) [J/kg], `Tw1`, the superheat cells' walls
@@ -164,7 +210,7 @@ superheat cells' outlet enthalpies (`h_1 …`, `h_out`) [J/kg], `Tw1`, the super
 `dx/dt`; [`steady_residual!`](@ref) the scaled steady-state equations; [`loop_state`](@ref) the
 quantities of a state (superheat, flows, heat).
 """
-struct EvaporatorValveLoop{E <: DynamicEvaporator, C <: ScrollCompressor, V, D <: SensorDelay, F1, F2, T <: Real}
+struct EvaporatorValveLoop{E <: DynamicEvaporator, C <: ScrollCompressor, V, D <: SensorPath, F1, F2, T <: Real}
     evaporator::E
     compressor::C
     valve::V
@@ -175,7 +221,7 @@ struct EvaporatorValveLoop{E <: DynamicEvaporator, C <: ScrollCompressor, V, D <
     speed::F2
 end
 function EvaporatorValveLoop(; evaporator, compressor::ScrollCompressor, valve, pc, h_in, Ts_in, speed,
-                             delay::SensorDelay = SensorDelay(0.0; n = 0))
+                             delay::SensorPath = SensorDelay(0.0; n = 0))
     pc, h_in = promote(float(pc), float(h_in))
     return EvaporatorValveLoop(evaporator, compressor, valve, delay, pc, h_in, Ts_in, speed)
 end
@@ -185,6 +231,7 @@ dynamic_state_names(s::EvaporatorValveLoop) =
 _h_names(::DynamicEvaporator{N}) where {N} = (ntuple(k -> Symbol(:h_, k), Val(N - 1))..., :h_out)
 _tw_names(::DynamicEvaporator{N}) where {N} = N == 1 ? (:Tw2,) : ntuple(k -> Symbol(:Tw2_, k), Val(N))
 _delay_state_names(::SensorDelay{N}) where {N} = ntuple(i -> Symbol(:T_d, i), Val(N))
+_delay_state_names(::SuctionLine{N}) where {N} = ntuple(i -> Symbol(:T_p, i), Val(N))
 # state layout: p, ξ, h_1 … h_N (= h_out), Tw1, Tw2_1 … Tw2_N, delay, valve
 _ih(s::EvaporatorValveLoop) = 2 + ncells(s.evaporator)            # h_out
 _iTw1(s::EvaporatorValveLoop) = 3 + ncells(s.evaporator)
@@ -196,13 +243,28 @@ _tws(s::EvaporatorValveLoop, x) = ntuple(k -> x[_iTw1(s) + k], Val(ncells(s.evap
 # temperature reaching the bulb or sensor
 _sensed(s::EvaporatorValveLoop, x, Tout) = n_delay_states(s.delay) == 0 ? Tout : x[_iv(s) - 1]
 # delay chain rates (none without lags)
-function _delay_rates!(dx, s::EvaporatorValveLoop, x, Tout)
-    N = n_delay_states(s.delay)
+_delay_rates!(dx, s::EvaporatorValveLoop, x, ls, p) = _path_rates!(dx, s.delay, s, x, ls, p)
+function _path_rates!(dx, d::SensorDelay, s, x, ls, p)
+    N = n_delay_states(d)
     N == 0 && return nothing
-    k, i0 = N / s.delay.θ, _id(s)
-    dx[i0] = k * (Tout - x[i0])
+    k, i0 = N / d.θ, _id(s)
+    dx[i0] = k * (ls.Tout - x[i0])
     for i in (i0 + 1):(i0 + N - 1)
         dx[i] = k * (x[i - 1] - x[i])
+    end
+    return nothing
+end
+# suction pipe: vapour through the wall segments (quasi-steady, ε = 1 − e^(−NTU) per segment)
+function _path_rates!(dx, l::SuctionLine{N}, s, x, ls, p) where {N}
+    h, cp = _pipe_htc(l, s.evaporator.refrigerant, p, ls.Tout, ls.m_out)
+    a = exp(-h * π * l.D * l.L / N / (ls.m_out * cp))
+    C = pipe_heat_capacity(l) / N
+    Tv, i0 = ls.Tout, _id(s)
+    for i in 0:(N - 1)
+        Tw = x[i0 + i]
+        Tv2 = Tw + (Tv - Tw) * a
+        dx[i0 + i] = ls.m_out * cp * (Tv - Tv2) / C
+        Tv = Tv2
     end
     return nothing
 end
@@ -506,7 +568,7 @@ function _dynamics_two_zone!(dx, x, s::EvaporatorValveLoop, t)
         vl, vr = (1 - (k - 1) / N) * dξ, (1 - k / N) * dξ
         dx[iw + k] = ((ls.Qb_cells[k] - ls.Qr_cells[k]) / Cw - vl * (Tl - tw[k]) + vr * (Tr - tw[k])) / ((1 - ξ) / N)
     end
-    _delay_rates!(dx, s, x, ls.Tout)
+    _delay_rates!(dx, s, x, ls, x[1])
     _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, _valve_states(s, x))
     return nothing
 end
@@ -529,7 +591,7 @@ function _dynamics_flooded!(dx, x, s::EvaporatorValveLoop, t)
     for k in 1:N                                  # superheat walls follow Tw1 (pseudo-states)
         dx[iw + k] = dx[iw]
     end
-    _delay_rates!(dx, s, x, ls.Tout)
+    _delay_rates!(dx, s, x, ls, x[1])
     _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, _valve_states(s, x))
     return nothing
 end
