@@ -88,17 +88,40 @@ Heat capacity of the plates of a brazed plate heat exchanger: `np` stainless pla
 plate_heat_capacity(phx::PlateHeatExchanger; t = 0.0004, ρ = 7900.0, c = 500.0) = phx.np * phx.L * phx.W * phx.ϕ * t * ρ * c
 
 """
-    BulbTXV(model::ThermostaticValve; τ = 40.0)
+    ValveFriction(Δp; τv = 1.0, w = 0.05)
+
+Friction (stiction) on the stem of a thermostatic valve: the stem moves only when the bulb signal
+departs from its position by more than the friction band, then follows it with the time constant
+`τv` [s]; a play operator with a smooth dead zone (width `w` [K]). The band is the friction force
+over the diaphragm area as a pressure `Δp` [Pa], expressed as a superheat through the slope of the
+saturation curve at the evaporating temperature, ΔT = Δp / (dp_sat/dT) (Clausius–Clapeyron): it
+widens at low evaporating temperature. Hysteresis of this kind makes a TXV loop that is stable
+with a linear valve hunt (Mithraratne & Wijeysundera 2002, measured on a Danfoss TEN2); `Δp` to
+calibrate or scan.
+"""
+struct ValveFriction{T <: Real}
+    Δp::T
+    τv::T
+    w::T
+end
+ValveFriction(Δp; τv = 1.0, w = 0.05) = ValveFriction(promote(float(Δp), float(τv), float(w))...)
+
+"""
+    BulbTXV(model::ThermostaticValve; τ = 40.0, friction = nothing)
 
 Thermostatic valve with its bulb: the flow of `model` ([`valve_mass_flow`](@ref)) at the superheat
 the bulb senses, `T_bulb − T_e`; the bulb temperature follows the evaporator outlet with the time
-constant `τ` [s] (bulb mass and contact with the suction line; typically 20–60 s). State: `T_bulb`.
+constant `τ` [s] (bulb mass and contact with the suction line; typically 20–60 s). State: `T_bulb`;
+with `friction` ([`ValveFriction`](@ref)) also the stem position as a superheat `SH_v`, at which the
+flow is evaluated.
 """
-struct BulbTXV{M <: ThermostaticValve, T <: Real}
+struct BulbTXV{M <: ThermostaticValve, T <: Real, F <: Union{Nothing, ValveFriction}}
     model::M
     τ::T
+    friction::F
 end
-BulbTXV(model::ThermostaticValve; τ = 40.0) = BulbTXV(model, oftype(model.k, τ))
+BulbTXV(model::ThermostaticValve; τ = 40.0, friction::Union{Nothing, ValveFriction} = nothing) =
+    BulbTXV(model, oftype(model.k, τ), friction)
 
 """
     PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close)
@@ -122,7 +145,8 @@ end
 PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close) =
     PIValve(model, promote(float.((SH_set, Kp, Ti, τs, y0, y_min))...)...)
 
-n_valve_states(::BulbTXV) = 1
+n_valve_states(::BulbTXV{M, T, Nothing}) where {M, T} = 1
+n_valve_states(::BulbTXV{M, T, <:ValveFriction}) where {M, T} = 2
 n_valve_states(::PIValve) = 2
 
 """
@@ -195,14 +219,64 @@ function _sensor_tc(l::SuctionLine, s, x, t)
 end
 
 """
-    EvaporatorValveLoop(; evaporator, compressor, valve, pc, h_in, Ts_in, speed, delay = SensorDelay(0.0; n = 0))
+    MSSLine(; θmin, θmax, Qmin, Qmax)
+
+Minimum stable superheat (MSS) of an evaporator as a function of its load: `θmin` [K] up to
+`Qmin` [W], `θmax` above `Qmax`, linear between (the piecewise MSS line of Chen et al. 2008;
+Huelle's MSS line). An *input* to calibrate on measurements: the mechanism behind the MSS is not
+settled (dryout / mist at the outlet, loss of nucleate boiling; `docs/dev/hunting-literature.md`).
+"""
+struct MSSLine{T <: Real}
+    θmin::T
+    θmax::T
+    Qmin::T
+    Qmax::T
+end
+MSSLine(; θmin, θmax, Qmin, Qmax) = MSSLine(promote(float.((θmin, θmax, Qmin, Qmax))...)...)
+"Minimum stable superheat [K] of the [`MSSLine`](@ref) `l` at the load `Q` [W]."
+minimum_stable_superheat(l::MSSLine, Q) =
+    Q <= l.Qmin ? oftype(float(Q), l.θmin) : Q >= l.Qmax ? oftype(float(Q), l.θmax) :
+    l.θmin + (l.θmax - l.θmin) * (Q - l.Qmin) / (l.Qmax - l.Qmin)
+
+"""
+    MistOutlet(line::MSSLine; k = 2.0)
+    NoMist()
+
+What the bulb or sensor sees at the evaporator outlet. Below the minimum stable superheat θ_MSS of
+`line` the outlet carries mist (liquid reaching the outlet: Huelle; observed by Huang et al. 2019)
+and the sensed superheat falls faster than the equilibrium one: SH_s = SH − k (θ_MSS − SH) for
+SH < θ_MSS (≥ 0), SH above: the valve-to-sensed-superheat gain multiplied by 1 + k everywhere
+below the MSS line, so that operation below it is unstable for a loop tuned above it (the MSS
+line's defining property). Energy is unchanged (the outlet enthalpy is the state); only the
+temperature reaching the sensor path is not in equilibrium. `k` a gain amplification (no data:
+scan it; the real signal below the MSS is erratic, which a deterministic law can only bound).
+`NoMist()`: the equilibrium outlet temperature (default).
+"""
+abstract type OutletSensing end
+struct NoMist <: OutletSensing end
+struct MistOutlet{L <: MSSLine, T <: Real} <: OutletSensing
+    line::L
+    k::T
+end
+MistOutlet(line::MSSLine; k = 2.0) = MistOutlet(line, oftype(line.θmin, k))
+_sensed_superheat(::NoMist, SH, Q) = SH
+function _sensed_superheat(m::MistOutlet, SH, Q)
+    θ = minimum_stable_superheat(m.line, Q)
+    SH >= θ && return SH
+    return _smoothplus(SH - m.k * (θ - SH), oftype(SH, 0.05))       # ≥ 0, smooth (Newton from low superheat)
+end
+
+"""
+    EvaporatorValveLoop(; evaporator, compressor, valve, pc, h_in, Ts_in, speed, delay = SensorDelay(0.0; n = 0),
+                        outlet = NoMist())
 
 The dynamic evaporator ([`DynamicEvaporator`](@ref)) between its expansion valve (`valve`:
 [`BulbTXV`](@ref) or [`PIValve`](@ref)), fed with liquid of enthalpy `h_in` at the fixed condensing
 pressure `pc`, and a [`ScrollCompressor`](@ref) `compressor` drawing the outlet vapour at the relative
 speed `speed(t)`; brine inlet temperature `Ts_in(t)` [K]. Inputs are functions of time [s]. The bulb
 or sensor sees the outlet temperature through `delay`: a generic dead time ([`SensorDelay`](@ref))
-or the suction pipe it is strapped on ([`SuctionLine`](@ref)).
+or the suction pipe it is strapped on ([`SuctionLine`](@ref)); `outlet` what reaches it from the
+evaporator outlet ([`MistOutlet`](@ref) below a minimum stable superheat).
 
 States `x` (`dynamic_state_names`): `p` [Pa], `ξ` (two-phase share of the plate length), the
 superheat cells' outlet enthalpies (`h_1 …`, `h_out`) [J/kg], `Tw1`, the superheat cells' walls
@@ -210,20 +284,21 @@ superheat cells' outlet enthalpies (`h_1 …`, `h_out`) [J/kg], `Tw1`, the super
 `dx/dt`; [`steady_residual!`](@ref) the scaled steady-state equations; [`loop_state`](@ref) the
 quantities of a state (superheat, flows, heat).
 """
-struct EvaporatorValveLoop{E <: DynamicEvaporator, C <: ScrollCompressor, V, D <: SensorPath, F1, F2, T <: Real}
+struct EvaporatorValveLoop{E <: DynamicEvaporator, C <: ScrollCompressor, V, D <: SensorPath, O <: OutletSensing, F1, F2, T <: Real}
     evaporator::E
     compressor::C
     valve::V
     delay::D
+    outlet::O
     pc::T
     h_in::T
     Ts_in::F1
     speed::F2
 end
 function EvaporatorValveLoop(; evaporator, compressor::ScrollCompressor, valve, pc, h_in, Ts_in, speed,
-                             delay::SensorPath = SensorDelay(0.0; n = 0))
+                             delay::SensorPath = SensorDelay(0.0; n = 0), outlet::OutletSensing = NoMist())
     pc, h_in = promote(float(pc), float(h_in))
-    return EvaporatorValveLoop(evaporator, compressor, valve, delay, pc, h_in, Ts_in, speed)
+    return EvaporatorValveLoop(evaporator, compressor, valve, delay, outlet, pc, h_in, Ts_in, speed)
 end
 
 dynamic_state_names(s::EvaporatorValveLoop) =
@@ -248,7 +323,7 @@ function _path_rates!(dx, d::SensorDelay, s, x, ls, p)
     N = n_delay_states(d)
     N == 0 && return nothing
     k, i0 = N / d.θ, _id(s)
-    dx[i0] = k * (ls.Tout - x[i0])
+    dx[i0] = k * (ls.Tsens - x[i0])
     for i in (i0 + 1):(i0 + N - 1)
         dx[i] = k * (x[i - 1] - x[i])
     end
@@ -259,7 +334,7 @@ function _path_rates!(dx, l::SuctionLine{N}, s, x, ls, p) where {N}
     h, cp = _pipe_htc(l, s.evaporator.refrigerant, p, ls.Tout, ls.m_out)
     a = exp(-h * π * l.D * l.L / N / (ls.m_out * cp))
     C = pipe_heat_capacity(l) / N
-    Tv, i0 = ls.Tout, _id(s)
+    Tv, i0 = ls.Tsens, _id(s)
     for i in 0:(N - 1)
         Tw = x[i0 + i]
         Tv2 = Tw + (Tv - Tw) * a
@@ -268,7 +343,7 @@ function _path_rates!(dx, l::SuctionLine{N}, s, x, ls, p) where {N}
     end
     return nothing
 end
-_valve_state_names(::BulbTXV) = (:T_bulb,)
+_valve_state_names(v::BulbTXV) = n_valve_states(v) == 1 ? (:T_bulb,) : (:T_bulb, :SH_v)
 _valve_state_names(::PIValve) = (:T_s, :I)
 
 # Cooper × 1.5 (as `evaporator_uvalue_twophase`) is h = c q^0.67: the constant c
@@ -431,10 +506,23 @@ function _flux_residual(q::Float64, hb::Float64, Cb::Float64, A1::Float64, c::Fl
 end
 
 # valve flow, measured superheat and opening
-function _valve_flow(v::BulbTXV, s, p, Te, xv)
+function _valve_flow(v::BulbTXV{M, T, Nothing}, s, p, Te, xv) where {M, T}
     SH = xv[1] - Te
     return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH), SH_meas = SH, y = oftype(SH, NaN))
 end
+# with friction: the flow at the stem position SH_v; the friction band in K at the evaporating pressure
+function _valve_flow(v::BulbTXV{M, T, <:ValveFriction}, s, p, Te, xv) where {M, T}
+    r = s.evaporator.refrigerant
+    SH, SHv = xv[1] - Te, xv[2]
+    dpdT = (h_dew(r, p) - h_bubble(r, p)) / (Te * (1 / ρ_dew(r, p) - 1 / ρ_bubble(r, p)))   # Clausius–Clapeyron
+    return (m = valve_mass_flow(v.model, r, s.pc, p, SHv), SH_meas = SH, y = oftype(SH, NaN), H = v.friction.Δp / dpdT)
+end
+# smooth dead zone of half-width H: zero inside, e − sign(e) H outside (C¹, width w)
+_dead_zone(e, H, w) = _smoothplus(e - H, w) - _smoothplus(-e - H, w)
+"Friction band [K] of a [`BulbTXV`](@ref) with [`ValveFriction`](@ref) at the state `x` (zero without)."
+friction_band(s::EvaporatorValveLoop, x, t = 0.0) = _friction_band(s.valve, loop_state(s, x, t).f)
+_friction_band(v, f) = 0.0
+_friction_band(v::BulbTXV{M, T, <:ValveFriction}, f) where {M, T} = f.H
 function _valve_flow(v::PIValve, s, p, Te, xv)
     SH = xv[1] - Te
     yr = _pi_raw(v, SH, xv[2])
@@ -450,7 +538,12 @@ function _smooth_clamp(y, a, b)
 end
 
 # valve state derivatives
-_valve_rates!(dx, v::BulbTXV, Tout, f, xv) = (dx[1] = (Tout - xv[1]) / v.τ; nothing)
+_valve_rates!(dx, v::BulbTXV{M, T, Nothing}, Tout, f, xv) where {M, T} = (dx[1] = (Tout - xv[1]) / v.τ; nothing)
+function _valve_rates!(dx, v::BulbTXV{M, T, <:ValveFriction}, Tout, f, xv) where {M, T}
+    dx[1] = (Tout - xv[1]) / v.τ
+    dx[2] = _dead_zone(f.SH_meas - xv[2], f.H, v.friction.w) / v.friction.τv
+    return nothing
+end
 function _valve_rates!(dx, v::PIValve, Tout, f, xv)
     dx[1] = (Tout - xv[1]) / v.τs
     dx[2] = (f.SH_meas - v.SH_set) + (f.y - f.y_raw) / v.Kp
@@ -462,7 +555,8 @@ end
 
 Quantities of the state `x` at time `t` in the configuration `mode` ([`EvaporatorMode`](@ref)):
 evaporating (dew) temperature `Te`, outlet temperature `Tout`, superheat `SH` (outlet) and `SH_meas`
-(bulb or sensor), outlet quality `x_out` (1 with a superheat zone), valve flow `m_in` and opening `y`
+(bulb or sensor), temperature reaching the sensor path `Tsens` (`Tout` unless [`MistOutlet`](@ref)),
+outlet quality `x_out` (1 with a superheat zone), valve flow `m_in` and opening `y`
 (NaN for a thermostatic valve), compressor flow `m_out`, heat flows (`Qb1`, `Qb2` from the brine,
 `Qr1`, `Qr2` to the refrigerant; per superheat cell `Qb_cells`, `Qr_cells`), brine outlet `Ts_out`,
 inputs `Ts_in`, `speed`.
@@ -482,7 +576,8 @@ function _loop_state_two_zone(s::EvaporatorValveLoop, x, t)
     Ts_in = s.Ts_in(t)
     q = _zone_heat(e, zp, p, ξ, hs, Tw1, _tws(s, x), Ts_in, m_out)
     f = _valve_flow(s.valve, s, p, zp.Te, xv)
-    return (Te = zp.Te, Tout = zp.Tout, SH = zp.Tout - zp.Te, SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
+    Tsens = zp.Te + _sensed_superheat(s.outlet, zp.Tout - zp.Te, q.Qr1 + sum(q.Qr2))
+    return (Te = zp.Te, Tout = zp.Tout, Tsens = Tsens, SH = zp.Tout - zp.Te, SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = q.Qb1, Qb2 = sum(q.Qb2), Qr1 = q.Qr1, Qr2 = sum(q.Qr2), Ts_m = q.Ts_m, Ts_out = q.Ts_out, Ts_in = Ts_in, speed = sp,
             hv = zp.hv, x_out = one(zp.hv), Qb_cells = q.Qb2, Qr_cells = q.Qr2, f = f)
 end
@@ -507,7 +602,7 @@ function _loop_state_flooded(s::EvaporatorValveLoop, x, t)
         z1 = _twophase_heat(e, Ts_in, (Ts_in + z1.Ts_out) / 2, p, one(p), Te, Tw1)
     end
     f = _valve_flow(s.valve, s, p, Te, xv)
-    return (Te = Te, Tout = Te, SH = zero(Te), SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
+    return (Te = Te, Tout = Te, Tsens = Te, SH = zero(Te), SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = z1.Qb, Qb2 = zero(z1.Qb), Qr1 = z1.Qr, Qr2 = zero(z1.Qr), Ts_m = Ts_in, Ts_out = z1.Ts_out, Ts_in = Ts_in,
             speed = sp, hv = hv, x_out = x_out, Qb_cells = _zeros(z1.Qb, Val(ncells(e))), Qr_cells = _zeros(z1.Qr, Val(ncells(e))), f = f)
 end
@@ -578,7 +673,7 @@ function _dynamics_two_zone!(dx, x, s::EvaporatorValveLoop, t)
         dx[iw + k] = ((ls.Qb_cells[k] - ls.Qr_cells[k]) / Cw - vl * (Tl - tw[k]) + vr * (Tr - tw[k])) / ((1 - ξ) / N)
     end
     _delay_rates!(dx, s, x, ls, x[1])
-    _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, _valve_states(s, x))
+    _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tsens), ls.f, _valve_states(s, x))
     return nothing
 end
 
@@ -601,7 +696,7 @@ function _dynamics_flooded!(dx, x, s::EvaporatorValveLoop, t)
         dx[iw + k] = dx[iw]
     end
     _delay_rates!(dx, s, x, ls, x[1])
-    _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, _valve_states(s, x))
+    _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tsens), ls.f, _valve_states(s, x))
     return nothing
 end
 
@@ -699,13 +794,15 @@ function steady_residual!(r, x, s::EvaporatorValveLoop, t = 0.0)
         r[iw + k] = (ls.Qb_cells[k] - ls.Qr_cells[k]) / Qs
     end
     for i in _id(s):(_iv(s) - 1)                                 # delay chain at the outlet temperature
-        r[i] = ls.Tout - x[i]
+        r[i] = ls.Tsens - x[i]
     end
     _valve_rest!(view(r, _iv(s):length(x)), s.valve, ls, _valve_states(s, x))
     return nothing
 end
-_valve_rest!(r, v::BulbTXV, ls, xv) = (r[1] = ls.Tout - xv[1]; nothing)
-_valve_rest!(r, v::PIValve, ls, xv) = (r[1] = ls.Tout - xv[1]; r[2] = ls.SH_meas - v.SH_set; nothing)
+_valve_rest!(r, v::BulbTXV{M, T, Nothing}, ls, xv) where {M, T} = (r[1] = ls.Tsens - xv[1]; nothing)
+# with friction any stem position inside the band is at rest: the centred one
+_valve_rest!(r, v::BulbTXV{M, T, <:ValveFriction}, ls, xv) where {M, T} = (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - xv[2]; nothing)
+_valve_rest!(r, v::PIValve, ls, xv) = (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - v.SH_set; nothing)
 
 """
     simulate(s::EvaporatorValveLoop, x0, tspan; mode = TwoZone, δ = 1e-3, alg, kwargs...)

@@ -2453,3 +2453,29 @@ less damped loops; hunting needs a dead time of 10–20 s or a mechanism not mod
 stable superheat (gain rising sharply at low superheat, droplets at the outlet), the two-phase zone
 (one lumped wall), the closed cycle (condensing pressure, D2). Tests: suction-line rates against the
 hand formula, at rest, time constant (38 tests, 25 s).
+
+## `feature/hunting-indicators` (2026-12-13, in progress)
+Robust approach after the literature check (`docs/dev/hunting-literature.md`): the MSS as an input,
+generic nonlinearities, no committed mechanism.
+- `MSSLine(; θmin, θmax, Qmin, Qmax)`, `minimum_stable_superheat` (Chen 2008 piecewise line, to
+  calibrate). `MistOutlet(line; k)`: below the MSS the temperature reaching the sensor path is not
+  in equilibrium, SH_s = SH − k (θ − SH) (smooth floor at 0): the valve-to-sensed gain × (1 + k)
+  below the line; energy unchanged. `Tsens` in `loop_state`; delay, suction line, bulb/sensor and
+  rest conditions use it.
+- `ValveFriction(Δp; τv, w)` on `BulbTXV(…; friction)`: stem state `SH_v` (play operator, smooth
+  dead zone), friction band ΔT = Δp / (dp_sat/dT) (Clausius–Clapeyron): 0.87 K at Te −10 °C and
+  1.05 K at −17 °C for 10 kPa; `friction_band`.
+Results (example machine, suction line):
+- PI (Kp 0.05, setpoint 3.5 K), MSS 3 K: stable. MSS 4.5 K: k = 2 hunting (SH 2.95–5.54 K, linear
+  mode +0.022 s⁻¹, period 21 s), k = 1 marginal (3.42–4.54 K), k ≤ 0.5 stable.
+- TXV with friction 10 kPa (band ≈ 0.9 K), τ 20 s, −2 K brine step: ×1 valve settles (also at
+  brine −10 °C); ×2 hunts (SH 1.2–7.8 K; 1.7–7.1 K at −10 °C); ×4 hunts with repeated floodback
+  (SH 0–8 K). Without friction ×4 settles. Small steps (0.3 K) inside the band: the stem sticks, no
+  hunting (a play operator without integrator).
+- Hysteresis is non-smooth: linearised eigenvalues do not see it (zero valve gain inside the band);
+  hunting from friction is found by simulation (or a describing function), not by `linear_eigs`.
+Tests: MSS line, sensed superheat law, loop with mist, friction band vs dp/dT, dead zone (54 tests).
+Next: hunting map over the operating envelope (brine temperature × compressor speed × valve size
+and settings), classification by simulation (amplitude of the last half), MSS margin and linear
+margin as cheap indicators; stick-slip (static > kinetic friction) if the play operator proves too
+mild.

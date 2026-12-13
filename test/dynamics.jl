@@ -124,6 +124,35 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     @test dxp[7] ≈ lsp.m_out * cpv * (Tv1 - (xp2[7] + (Tv1 - xp2[7]) * a)) / (pipe_heat_capacity(sl) / 2) rtol = 1e-10
     @test dxp[8] ≈ (xp2[7] - xp2[8]) / txv.τ && sensor_time_constant(Lp, xp2, 0.0) ≈ pipe_heat_capacity(sl) / (hp * π * sl.D * sl.L)
 
+    # minimum stable superheat as an input; mist at the outlet below it (sensed superheat, gain 1 + k)
+    ml = MSSLine(θmin = 3.0, θmax = 6.0, Qmin = 2000.0, Qmax = 5000.0)
+    @test minimum_stable_superheat(ml, 1000.0) == 3.0 && minimum_stable_superheat(ml, 9000.0) == 6.0
+    @test minimum_stable_superheat(ml, 3500.0) ≈ 4.5
+    mo = MistOutlet(ml; k = 2.0)
+    @test OG._sensed_superheat(mo, 7.0, 3500.0) == 7.0
+    @test isapprox(OG._sensed_superheat(mo, 4.0, 3500.0), 4.0 - 2 * 0.5; atol = 1e-3)
+    Lm = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txv, pc = pc, h_in = h_in, Ts_in = t -> Ts0,
+                             speed = t -> 1.0, outlet = MistOutlet(MSSLine(θmin = 9.0, θmax = 9.0, Qmin = 1.0, Qmax = 2.0)))
+    lm = loop_state(Lm, xs, 0.0)
+    @test lm.SH < 9 && lm.Tsens < lm.Tout && lm.Tout == ls.Tout
+    @test lm.Tsens - lm.Te ≈ OG._sensed_superheat(Lm.outlet, lm.SH, lm.Qr1 + lm.Qr2)
+    # valve friction: a stem state, the friction band from the saturation slope, a dead zone
+    txf = BulbTXV(txv.model; τ = 30.0, friction = ValveFriction(1e4))
+    Lf2 = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txf, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)
+    @test dynamic_state_names(Lf2) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_bulb, :SH_v)
+    xf2 = [xs; ls.SH]
+    rf = zeros(7); steady_residual!(rf, xf2, Lf2)
+    @test maximum(abs, rf) < 1e-10
+    H = friction_band(Lf2, xf2)
+    Te0 = T_dew(r, xs[1])
+    dpdT = 2e3 / (T_dew(r, xs[1] + 1e3) - T_dew(r, xs[1] - 1e3))
+    @test isapprox(H, 1e4 / dpdT; rtol = 2e-3) && 0.5 < H < 1.5
+    dxf = zeros(7)
+    for (off, sgn) in ((0.5H, 0), (2H, 1), (-2H, -1))         # stem inside the band: at rest; outside: follows
+        dynamics!(dxf, [xs; ls.SH - off], Lf2, 0.0)
+        @test sgn == 0 ? abs(dxf[7]) < 0.01 : sign(dxf[7]) == sgn
+    end
+
     # superheat zone in cells: steady state close to one zone (same ε-NTU per cell), at rest there,
     # the mass matrix's balances (total and per cell) along dx/dt away from it
     de3 = DynamicEvaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = phx, Vs = 3e-4, G_void = 8.0, cells = 3)

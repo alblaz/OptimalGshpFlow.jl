@@ -44,20 +44,20 @@ end
 # generic valves sized for the design duty (examples/valve.jl)
 txv(r; τ = 40.0) = BulbTXV(ThermostaticValve(r, DESIGN.Qnom, DESIGN.Te, TCOND); τ = τ)
 # the generic thermostatic valve resized by `scale` (same characteristic): an oversized valve
-function scaled_txv(r; scale = 1.0, τ = 40.0, SS = 3.0)
+function scaled_txv(r; scale = 1.0, τ = 40.0, SS = 3.0, friction = nothing)
     v = ThermostaticValve(r, DESIGN.Qnom, DESIGN.Te, TCOND; SS = SS)
-    return BulbTXV(ThermostaticValve(k = v.k, p0 = v.p0, b = v.b, SS = v.SS, OS = v.OS, scale = scale); τ = τ)
+    return BulbTXV(ThermostaticValve(k = v.k, p0 = v.p0, b = v.b, SS = v.SS, OS = v.OS, scale = scale); τ = τ, friction = friction)
 end
 eev(r; SH_set = 3.5, kw...) = PIValve(ElectronicValve(r, DESIGN.Qnom, DESIGN.Te, TCOND); SH_set = SH_set, kw...)
 
 # the loop at the reference point; inputs default to the reference's (constant)
 function evaporator_loop(r, ref; valve, Ts_in = t -> ref.Ts_in, speed = t -> 1.0, void = BhagwatGhajar(),
-                         delay = SensorDelay(0.0; n = 0), cells = 1)
+                         delay = SensorDelay(0.0; n = 0), cells = 1, outlet = NoMist())
     de = DynamicEvaporator(refrigerant = r, secondaryfluid = BRINE_PROPS, plateheatexchanger = PHX, Vs = ref.Vs,
                            G_void = OptimalGshpFlow.channel_mass_flux(PHX, ref.m), secondary_htc = BRINE_HTC, void = void,
                            cells = cells)
     return EvaporatorValveLoop(evaporator = de, compressor = ref.sc, valve = valve, pc = ref.pc, h_in = ref.h_liq,
-                               Ts_in = Ts_in, speed = speed, delay = delay)
+                               Ts_in = Ts_in, speed = speed, delay = delay, outlet = outlet)
 end
 
 # a guess of the state from the reference point (walls between brine and refrigerant)
@@ -68,7 +68,8 @@ function _x_ref(loop, ref)
     return [ref.p, ref.xs, (hv .+ (ho - hv) .* (1:N) ./ N)..., ref.Te + 2.0, fill(ref.Ts_in - 1.0, N)...,
             fill(ref.T_suc, OptimalGshpFlow.n_delay_states(loop.delay))...]
 end
-_initial_state(::BulbTXV, loop, ref) = [_x_ref(loop, ref); ref.T_suc]
+_initial_state(v::BulbTXV, loop, ref) =
+    OptimalGshpFlow.n_valve_states(v) == 1 ? [_x_ref(loop, ref); ref.T_suc] : [_x_ref(loop, ref); ref.T_suc; ref.T_suc - ref.Te]
 _initial_state(v::PIValve, loop, ref) = [_x_ref(loop, ref); ref.T_suc; 0.0]
 
 # the loop at rest at time t (NonlinearSolve, Newton with backtracking then TrustRegion)
