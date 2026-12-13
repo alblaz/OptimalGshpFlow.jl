@@ -83,6 +83,8 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     for m in (TwoZone, Flooded)
         dynamics!(dxn, fill(NaN, 6), L, 0.0, m)
         @test all(isnan, dxn)
+        dynamics!(dxn, [-xs[1]; xs[2:end]], L, 0.0, m)           # trial stage at a negative pressure (CI)
+        @test all(isnan, dxn)
     end
     # a large brine step floods the evaporator, which recovers to the new steady state
     Lf = loop(txv, t -> t < 10 ? Ts0 : Ts0 - 6.0)
