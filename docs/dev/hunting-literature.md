@@ -5,8 +5,8 @@ that operating conditions can be chosen with minimal hunting time. Our dynamic m
 (D1 + zone switching + superheat cells + suction line, branches 8a/8b and `feature/superheat-cells`)
 gives stable loops with the physical lags; it hunts only with an imposed 10–20 s dead time.
 
-Most full texts were not accessible (paywalls; the Illinois ACRC report returned 403): the points
-below rest on abstracts, citing papers and vendor documents. To verify against the papers.
+First pass from abstracts and citing documents; the second section below is from the full texts
+the user added to `assets/docs/` (gitignored).
 
 ## What the literature says
 1. **Linear valve + evaporator models do not hunt; the valve's nonlinearity does.** Mithraratne &
@@ -40,6 +40,57 @@ below rest on abstracts, citing papers and vendor documents. To verify against t
    an evaporator, steady and transient superheat for different valve designs; a snippet mentions a
    plate evaporator with water in which suction-pressure fluctuations and valve geometry drove the
    hunting without superheat feedback. To read if the PDF can be obtained.
+
+## From the full texts (papers added to `assets/docs/`, 2026-12-13)
+- **Mithraratne & Wijeysundera 2002** (TEV, R134a, counter-flow tube-in-tube with water; Danfoss
+  TEN2): hunting set by the static superheat setting and the load; a linear TEV model with a
+  distributed evaporator reproduces the stable and under-damped responses but not hunting. The
+  measured TEV input (bulb − evaporator pressure) / output (flow) loop shows **stiction**: the valve
+  stays open while the pressure difference falls, then closes rapidly when the spring overcomes the
+  friction ("flat" flow peaks). With this hysteresis loop the model reproduces the hunting; "even a
+  small amount of hysteresis" makes a stable system hunt; amplitude grows with the hysteresis, with
+  decreasing load and decreasing static superheat; a larger bulb time constant reduces it (bulb
+  time constant 20 s assumed, Broersen). Periods ≈ 100–120 s (figures).
+- **Andersen et al. 2002** (Danfoss radiator TRV, grey box): first-principles force balance on the
+  stem with a Dahl friction model driven by the bulb temperature rate, dF/dt = σ v (1 − F/F_max
+  sgn v), v = dT_g/dt: an ODE form of the hysteresis, parameters identified from data.
+- **Lenger, Jacobi & Hrnjak 1998** (ACRC TR-138; concentric-tube, *not* plate): forced suction
+  pressure oscillations give large superheat responses in a band of periods 50–100 s. Literature
+  review: Stoecker (Bode) transport lag destabilises, tube thermal time constant < 5 s or > 2 min
+  for stability; Najork: stable if the valve temperature gain < critical gain = time constant /
+  dead time; de Bruijn et al.: measured hunting period ≈ 145 s; Tassou & Al-Nizari: TEV superheat
+  oscillations 1–12 K at 0.008 Hz (cold start), 6–10 K at 0.006 Hz; Hewitt et al. (PHE + TEV):
+  instabilities at both high and low superheat, short liquid bursts at the outlet, recommend a
+  longer distance from the PHE outlet to the bulb; Schoen: valve oversizing magnifies but rarely
+  causes hunting; Broersen: a larger bulb resistance damps hunting (slower start-up).
+- **Chen et al. 2008** (9.9 kW DX A/C, variable-speed, TEV and EEV in parallel): measured MSS rises
+  with load, piecewise: TEV 3.2 K (≤ 5.8 kW) → 6.5 K (≥ 8.4 kW); EEV 4.2 → 6.1 K. Hunting criterion
+  ±0.5 K. Speed increases can move a fixed setting into the unstable region (sustained hunting);
+  large speed decreases cross the MSS line in the transient (temporary hunting); smaller steps avoid
+  it.
+- **Shang, Wu & Fang 2015** (R22 chiller, double-pipe, EEV): physical MSS criterion: nucleate
+  boiling stops when the evaporator heat flux falls below the onset-of-nucleate-boiling flux
+  q_ONB = 2σ T_sat α_conv / (r_crit ρ_v h_lv) (Steiner & Taborek; r_crit = 0.3 µm, α_conv liquid
+  Dittus–Boelter); then the heat transfer deteriorates, superheat drops, the controller over-closes
+  and the loop hunts (simulated, their Fig. 6); MSS predicted within 5 % (3.2–5 K for 18–30 kW).
+  MSS falls with the heat flux (part load): superheat setting along the MSS line +1–7 % COP.
+- **Huang et al. 2019** (R32 chiller, plate evaporator and condenser, EEV): two mechanisms. Near
+  0 K superheat the evaporator outlet alternates between superheated and mist flow (random,
+  seconds, suction temperature only: Huelle's explanation confirmed). A cycle-wide self-excited
+  oscillation (period 8–21 min, shorter at higher compressor speed, ±0.5 K Te) arises where the
+  flow pattern after the EEV alternates (separated / bubbly), an abrupt change of the valve's
+  discharge coefficient: a closed-cycle mechanism (D2).
+- **Will et al. 2025** (R290 air-to-water heat pump, 8 kW, EEV): measured MSS 8–14 K over compressor
+  speed and condensing pressure (highest at high speed); MSS-based feed-forward + PI beats PI
+  (IAE −31 %, COP up to +8 %).
+
+## Check in our model (2026-12-13)
+Shang's criterion with our steady loop states (TXV, example machine, 0.6 × design brine flow,
+r_crit 0.3 µm, α_conv Wanniarachchi with saturated liquid at the total flow): two-phase zone flux
+q₁ = Q_r1/(A ξ) over q_ONB = 2.82 / 2.43 / 2.11 / 1.84 at Te −10.0 / −13.5 / −17.0 / −20.6 °C
+(q₁ 10.2 → 7.5 kW/m², q_ONB 3.6 → 4.1 kW/m²): the margin to the onset of nucleate boiling shrinks
+at low evaporating temperature, as hunting is observed there (user). Lower load and lower
+superheat (ξ → 1) shrink it further.
 
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
