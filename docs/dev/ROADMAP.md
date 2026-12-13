@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-13 (feature/dynamic-evaporator: D1 done, PR).
+Last updated: 2026-12-13 (feature/zone-switching-dynamics).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -88,6 +88,7 @@ unconstrained solvers can be used.
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile: the simplified cycle in MTK (compile, run, robustness), most natural at the dynamic steps | low priority (user, 2026-12-12) |
 | 8 | dynamic model (D0–D3) | see Next steps (2026-12-12): simplified cycle first, then evaporator + valve dynamics (hunting) | in progress |
 | 8a | `feature/dynamic-evaporator` | dynamic step 1: moving-boundary evaporator (two zones, walls) with TXV bulb / PI electronic valve, `simulate` (OrdinaryDiffEqRosenbrock extension); no hunting in the linearised loops, floodback on large steps (zone switching next) | PR |
+| 8b | `feature/zone-switching-dynamics` | flooded configuration (two-phase outlet, wet suction) and switching (`simulate` with callbacks, `SwitchedLoop`), `SensorDelay` (dead time as n lags): TXV hunting reproduced (oversized valve + dead time: limit cycle with floodback) | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -2384,3 +2385,38 @@ JET: Clapeyron's superancillary saturation returned `Union{Float64, Dual}` for a
 Next (user, 2026-12-13): zone switching (superheat zone collapse / reappearance, floodback cycles of
 the TXV) and a sensor dead time, in a new branch; then rerun the steps and the low-Te cases for
 hunting. MSS gain law and the closed-cycle dynamics (D2) after.
+
+## `feature/zone-switching-dynamics` (2026-12-13)
+Library: `EvaporatorMode` (`TwoZone`, `Flooded`); flooded = one two-phase zone over the plate,
+outlet quality `x_out` (state `h_out` below the dew enthalpy; the mean density extended C¹ above
+x = 1 for trial steps), compressor on the homogeneous suction density; `ξ ≡ 1`, `Tw2` follows `Tw1`
+(constant state vector). `switch_condition` / `switch_mode!`: to flooded at ξ = 1 − δ, back at
+x_out = 1 with a superheat zone 2δ (hysteresis); inventory error per switch O(δ) (0.09 / 0.18 % at
+δ = 1e-3; limit cycle unchanged at δ = 1e-4). `simulate` (extension) switches with a
+ContinuousCallback; `sol.prob.p` is the `SwitchedLoop` (switch times, `mode_at`, `loop_state`).
+`SensorDelay(θ; n = 4)`: n first-order lags (Erlang dead time) before the bulb or sensor.
+Results (example machine, Tb 0 °C, 0.6 × design flow; inventory 31 g, evaporation ≈ 15 g/s):
+- TXV, brine step −2 K: floods 4 s (x_out ≥ 0.98), recovers; −5 K: floods 21 s (x_out 0.70),
+  recovers, no oscillation (the bulb superheat never falls below the static superheat).
+- Without delay the loops cannot hunt: lumped zones respond as first order (TXV stable for any
+  valve size; larger valves are *more* damped). The delay supplies the phase lag of the distributed
+  superheat response.
+- TXV with delay (τ 20 s), linear: unstable from θ 20 s at 2× size, θ 10 s at 4× (period 40–100 s).
+  Nonlinear (2×, θ 20 s, 0.3 K brine step): limit cycle, period 67 s, floodback 11 s per cycle,
+  SH 0 ↔ 7.9 K, Te −11.0 ↔ −9.2 °C, Q 4.19 ↔ 4.49 kW: hunting.
+- PI valve (Ti 60 s, τs 10 s): any θ ≥ 5 s destabilises Kp 0.05; stable up to Kp 0.02 (θ 10 s),
+  0.01 (θ 20 s).
+- Brine inlet −2 → −10 °C at fixed θ: TXV margins *grow* (the bulb gain falls at low Te), PI margin
+  shrinks (Re −0.0024 → −0.0005 /s, still stable).
+- The hunting results are conditional on θ, a parameter. Where the dead time comes from: fluid
+  transport (superheat zone + suction line) is < 1 s here; the main part is the distributed wall
+  and vapour along the superheat zone (cells of capacity / conductance in series), which two lumped
+  zones collapse into one lag; the bulb/sensor itself is τ. Its growth at low load follows the
+  heat-transfer coefficients (boiling with the flux, vapour with the flow), not simply 1/ṁ.
+  Next (user, 2026-12-13): let it emerge: superheat zone (wall and vapour) in n cells moving with the
+  boundary; identify first order + dead time from step responses at several brine temperatures
+  (against a finer discretisation, the literature on evaporator superheat FOPDT fits, and data if
+  available); `SensorDelay` then only the sensor line. MSS gain law after.
+Tests: boundary continuity of the two configurations (conserved quantities, flow, heat), flooded
+mass-matrix balances, state map, a −6 K step floods and recovers to the steady state, delay chain
+(27 tests, 21 s). JET clean (switched and plain loops, both valves, with and without delay).

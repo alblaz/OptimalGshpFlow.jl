@@ -7,7 +7,10 @@ brine inlet from the borehole of that cycle. Inputs: brine inlet temperature and
 - valves: thermostatic with its bulb (`BulbTXV`, generic valve of `examples/valve.jl`, bulb time
   constant τ) and electronic with a PI superheat controller (`PIValve`, sensor lag τs);
 - `steady_state(loop, x0)`: the loop at rest (NonlinearSolve on `steady_residual!`);
-- `step_response(...)`: a step of an input from the steady state (OrdinaryDiffEqRosenbrock).
+- `step_response(...)`: a step of an input from the steady state (OrdinaryDiffEqRosenbrock), the
+  evaporator switching between `TwoZone` and `Flooded` (floodback);
+- hunting: `SensorDelay` (dead time of the superheat response), `scaled_txv` (oversized valve),
+  `hunting_summary` (period, floodback duration, amplitudes of a limit cycle), `linear_eigs`.
 
 Usage:
     include("examples/dynamic_evaporator.jl")
@@ -40,19 +43,26 @@ end
 
 # generic valves sized for the design duty (examples/valve.jl)
 txv(r; τ = 40.0) = BulbTXV(ThermostaticValve(r, DESIGN.Qnom, DESIGN.Te, TCOND); τ = τ)
+# the generic thermostatic valve resized by `scale` (same characteristic): an oversized valve
+function scaled_txv(r; scale = 1.0, τ = 40.0, SS = 3.0)
+    v = ThermostaticValve(r, DESIGN.Qnom, DESIGN.Te, TCOND; SS = SS)
+    return BulbTXV(ThermostaticValve(k = v.k, p0 = v.p0, b = v.b, SS = v.SS, OS = v.OS, scale = scale); τ = τ)
+end
 eev(r; SH_set = 3.5, kw...) = PIValve(ElectronicValve(r, DESIGN.Qnom, DESIGN.Te, TCOND); SH_set = SH_set, kw...)
 
 # the loop at the reference point; inputs default to the reference's (constant)
-function evaporator_loop(r, ref; valve, Ts_in = t -> ref.Ts_in, speed = t -> 1.0, void = BhagwatGhajar())
+function evaporator_loop(r, ref; valve, Ts_in = t -> ref.Ts_in, speed = t -> 1.0, void = BhagwatGhajar(),
+                         delay = SensorDelay(0.0; n = 0))
     de = DynamicEvaporator(refrigerant = r, secondaryfluid = BRINE_PROPS, plateheatexchanger = PHX, Vs = ref.Vs,
                            G_void = OptimalGshpFlow.channel_mass_flux(PHX, ref.m), secondary_htc = BRINE_HTC, void = void)
     return EvaporatorValveLoop(evaporator = de, compressor = ref.sc, valve = valve, pc = ref.pc, h_in = ref.h_liq,
-                               Ts_in = Ts_in, speed = speed)
+                               Ts_in = Ts_in, speed = speed, delay = delay)
 end
 
 # a guess of the state from the reference point (walls between brine and refrigerant)
 initial_state(loop, ref) = _initial_state(loop.valve, loop, ref)
-_x_ref(loop, ref) = [ref.p, ref.xs, h_pT(loop.evaporator.refrigerant, ref.p, ref.T_suc; phase = :vapor), ref.Te + 2.0, ref.Ts_in - 1.0]
+_x_ref(loop, ref) = [ref.p, ref.xs, h_pT(loop.evaporator.refrigerant, ref.p, ref.T_suc; phase = :vapor), ref.Te + 2.0, ref.Ts_in - 1.0,
+                     fill(ref.T_suc, OptimalGshpFlow.n_delay_states(loop.delay))...]
 _initial_state(::BulbTXV, loop, ref) = [_x_ref(loop, ref); ref.T_suc]
 _initial_state(v::PIValve, loop, ref) = [_x_ref(loop, ref); ref.T_suc; 0.0]
 
@@ -74,8 +84,24 @@ the states and the loop quantities every `saveat` seconds.
 """
 function step_response(loop, x0; T = 3600.0, t_step = 60.0, saveat = 5.0, reltol = 1e-6, kw...)
     sol = simulate(loop, x0, (0.0, T); tstops = [t_step], saveat = saveat, reltol = reltol, abstol = 1e-8, kw...)
-    rows = [(t = t, x = x, loop_state(loop, x, t)...) for (t, x) in zip(sol.t, sol.u)]
-    return (retcode = sol.retcode, t = sol.t, rows = rows, stats = sol.stats)
+    rows = [(t = t, x = x, loop_state(sol.prob.p, x, t)...) for (t, x) in zip(sol.t, sol.u)]
+    return (retcode = sol.retcode, t = sol.t, rows = rows, stats = sol.stats, switches = sol.prob.p.switches)
+end
+
+# a steady state with the delay chain inserted (states of a loop without delay → with n lags)
+with_delay_states(x, n) = [x[1:5]; fill(x[6], n); x[6:end]]
+
+# limit cycle of a simulation after `from` [s]: mean period between floodbacks, mean floodback
+# duration, ranges of the superheat, outlet quality, evaporating temperature and heat
+function hunting_summary(sol; from = sol.t[end] / 2)
+    w = sol.prob.p
+    ls = [loop_state(w, sol.u[i], sol.t[i]) for i in eachindex(sol.t) if sol.t[i] >= from]
+    fl = [a for (a, b) in w.switches if b === Flooded && a >= from]
+    period = length(fl) > 1 ? (fl[end] - fl[1]) / (length(fl) - 1) : NaN
+    dur = [b[1] - a[1] for (a, b) in zip(w.switches[1:end-1], w.switches[2:end]) if a[2] === Flooded && a[1] >= from]
+    return (switches = length(w.switches), period = period, flood = isempty(dur) ? 0.0 : sum(dur) / length(dur),
+            SH = extrema(l.SH for l in ls), x_out = minimum(l.x_out for l in ls), Te = extrema(l.Te for l in ls),
+            Q = extrema(l.Qr1 + l.Qr2 for l in ls))
 end
 
 # a step input: `a` before `t0`, `b` after
