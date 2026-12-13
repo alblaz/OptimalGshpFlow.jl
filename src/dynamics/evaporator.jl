@@ -399,8 +399,16 @@ Time derivatives of the states of the loop (see [`EvaporatorValveLoop`](@ref)) i
 `mode` ([`EvaporatorMode`](@ref)): the refrigerant block from its mass matrix (ForwardDiff Jacobian
 of the conserved quantities), the walls, the valve.
 """
-dynamics!(dx, x, s::EvaporatorValveLoop, t, mode::EvaporatorMode = TwoZone) =
-    mode === Flooded ? _dynamics_flooded!(dx, x, s, t) : _dynamics_two_zone!(dx, x, s, t)
+function dynamics!(dx, x, s::EvaporatorValveLoop, t, mode::EvaporatorMode = TwoZone)
+    # a non-finite state (solver stages: after a switch the integrator re-evaluates the previous
+    # step in the new configuration, e.g. two zones at ξ = 1) gives NaN, which the solver rejects,
+    # rather than an exception from the property functions
+    if !all(isfinite, x)
+        fill!(dx, NaN)
+        return nothing
+    end
+    return mode === Flooded ? _dynamics_flooded!(dx, x, s, t) : _dynamics_two_zone!(dx, x, s, t)
+end
 
 function _dynamics_two_zone!(dx, x, s::EvaporatorValveLoop, t)
     e = s.evaporator

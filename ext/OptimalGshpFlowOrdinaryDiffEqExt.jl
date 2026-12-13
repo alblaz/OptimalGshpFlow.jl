@@ -2,7 +2,11 @@ module OptimalGshpFlowOrdinaryDiffEqExt
 
 using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!
 import OptimalGshpFlow: simulate
-using OrdinaryDiffEqRosenbrock: ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback, u_modified!
+using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback
+
+# `u_modified!` is deprecated in recent SciMLBase (`derivative_discontinuity!`), absent in old ones
+const _modified! = isdefined(OrdinaryDiffEqRosenbrock, :derivative_discontinuity!) ?
+                   OrdinaryDiffEqRosenbrock.derivative_discontinuity! : OrdinaryDiffEqRosenbrock.u_modified!
 
 # Rodas5P (stiff, L-stable, its own error estimate) with a finite-difference Jacobian: the states are
 # few (6–7) and ForwardDiff through the mass matrix (itself a ForwardDiff Jacobian into Clapeyron)
@@ -20,7 +24,7 @@ function _switch!(integ)
     w = integ.p
     w.mode[] = switch_mode!(integ.u, w.loop, w.mode[], w.δ)
     push!(w.switches, (integ.t, w.mode[]))
-    u_modified!(integ, true)
+    _modified!(integ, true)
     return nothing
 end
 
