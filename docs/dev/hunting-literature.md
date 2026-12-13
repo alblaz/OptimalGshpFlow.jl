@@ -92,6 +92,41 @@ q₁ = Q_r1/(A ξ) over q_ONB = 2.82 / 2.43 / 2.11 / 1.84 at Te −10.0 / −13.
 at low evaporating temperature, as hunting is observed there (user). Lower load and lower
 superheat (ξ → 1) shrink it further.
 
+## Assessment of the ONB hypothesis (Chen 2002, Shang 2015) (2026-12-13)
+The user recalls a professor unconvinced by Shang's assumption. Checked against the other papers:
+- **The existence of an MSS is well established** (Huelle 1967/72; Chen 2002 with the valve fixed;
+  Chen 2008 TEV and EEV; Shang 2015; Will 2025 R290 heat pump 8–14 K). Its **mechanism is not
+  settled**: Chen 2002 and Lenger 1998 state there is no verdict; three explanations coexist:
+  (a) dryout / mist flow and the random motion of the transition point near the outlet (Huelle,
+  Wedekind, Yasuda's HTC switch at the bulb, Gruhle & Isermann; Huang 2019 *observed* the
+  superheated / mist alternation at the outlet of a plate evaporator); (b) loss of nucleate boiling
+  (Chen 2002 hypothesis, Shang 2015 model); (c) valve and control nonlinearity (Mithraratne 2002
+  hysteresis; Elliott & Rasmussen 2010: valve-to-superheat gain varies > 10× with flow; Huang 2019:
+  flow-pattern change after the valve).
+- **Evidence for (b) is indirect.** Chen 2002 saw a sudden superheat drop at fixed valve opening
+  below ≈ 4 K and *inferred* a loss of nucleate boiling from temperature differences, supported by
+  pool-boiling hysteresis data (R22 on a nickel tube), not flow-boiling measurements. Shang 2015
+  turns it into a criterion, but:
+  1. q_ONB (Steiner–Taborek) is the flux needed to *start* nucleation; below it heat transfer is
+     convective evaporation, which at high quality in annular flow is not necessarily poor (flow
+     boiling: nucleate boiling is suppressed at high quality anyway, the convective term dominates;
+     the abrupt HTC drop near the outlet is dryout). The onset of boiling in forced convection is
+     itself "a matter of judgment" (Bergles & Rohsenow).
+  2. The flux in the criterion is the *average* Q/S over the whole evaporator, while nucleation is
+     local; the flux varies strongly along the exchanger and near the dryout point.
+  3. The superheat does not appear in the criterion: q = q_ONB fixes an evaporating condition and
+     the MSS follows from the cycle model (compressor, condenser) at that condition; the bubble
+     radius r_crit = 0.3 µm (extruded tubes) is a tuning constant. Agreement within 5 % over
+     3.2–5 K on one rig with fitted compressor maps is weak evidence for the mechanism.
+  4. The dynamic illustration (their Fig. 6) shows the controller cycling across q_ONB in their
+     model, not a measured switch of heat-transfer regime.
+- **Conclusion:** do not base hunting predictions on the ONB criterion alone. The q₁/q_ONB margin
+  computed above is one indicator, flagged as a hypothesis. Robust ingredients: the MSS as an
+  input (an MSS line from data or literature, to calibrate), the linear stability margins of the
+  dynamic model, the static valve-vs-evaporator slope criterion, valve hysteresis, and a generic
+  low-superheat nonlinearity at the outlet (HTC or signal), whose form can be compared between (a)
+  and (b).
+
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
   stable. The missing ingredients are nonlinear: **valve hysteresis/friction** (TXV: bulb–diaphragm–
