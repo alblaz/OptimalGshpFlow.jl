@@ -69,7 +69,7 @@ function _x_ref(loop, ref)
             fill(ref.T_suc, OptimalGshpFlow.n_delay_states(loop.delay))...]
 end
 _initial_state(v::BulbTXV, loop, ref) =
-    OptimalGshpFlow.n_valve_states(v) == 1 ? [_x_ref(loop, ref); ref.T_suc] : [_x_ref(loop, ref); ref.T_suc; ref.T_suc - ref.Te]
+    OptimalGshpFlow.n_valve_states(v) == 1 ? [_x_ref(loop, ref); ref.T_suc] : [_x_ref(loop, ref); ref.T_suc; ref.T_suc - ref.Te; 0.0]
 _initial_state(v::PIValve, loop, ref) = [_x_ref(loop, ref); ref.T_suc; 0.0]
 
 # the loop at rest at time t (NonlinearSolve, Newton with backtracking then TrustRegion)

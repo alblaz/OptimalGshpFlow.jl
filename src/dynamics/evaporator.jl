@@ -88,23 +88,31 @@ Heat capacity of the plates of a brazed plate heat exchanger: `np` stainless pla
 plate_heat_capacity(phx::PlateHeatExchanger; t = 0.0004, ρ = 7900.0, c = 500.0) = phx.np * phx.L * phx.W * phx.ϕ * t * ρ * c
 
 """
-    ValveFriction(Δp; τv = 1.0, w = 0.05)
+    ValveFriction(Δp; Δps = Δp, τv = 1.0, τσ = 0.1, w = 0.05)
 
-Friction (stiction) on the stem of a thermostatic valve: the stem moves only when the bulb signal
-departs from its position by more than the friction band, then follows it with the time constant
-`τv` [s]; a play operator with a smooth dead zone (width `w` [K]). The band is the friction force
-over the diaphragm area as a pressure `Δp` [Pa], expressed as a superheat through the slope of the
-saturation curve at the evaporating temperature, ΔT = Δp / (dp_sat/dT) (Clausius–Clapeyron): it
-widens at low evaporating temperature. Hysteresis of this kind makes a TXV loop that is stable
-with a linear valve hunt (Mithraratne & Wijeysundera 2002, measured on a Danfoss TEN2); `Δp` to
-calibrate or scan.
+Friction on the stem of a thermostatic valve, kinetic `Δp` and static (breakaway) `Δps ≥ Δp`, as
+pressures on the diaphragm [Pa], expressed as superheat bands through the slope of the saturation
+curve at the evaporating temperature, H = Δp / (dp_sat/dT) (Clausius–Clapeyron: wider at low
+evaporating temperature; constant in flow units, as the valve gain ∝ dp_sat/dT). The stem (state
+`SH_v`) is stuck until the bulb signal departs from it by more than the static band H_s, then slides
+(state `σ` → 1, time constant `τσ`) towards the kinetic band H_k with the time constant `τv`,
+sticking again when it is reached: with H_s > H_k it jumps by H_s − H_k at breakaway (stick-slip,
+the "snap" of Mithraratne & Wijeysundera 2002), with H_s = H_k a play operator. Smooth switches of
+width `w` [K]. Hysteresis of this kind makes a TXV loop that is stable with a linear valve hunt
+(Mithraratne & Wijeysundera 2002, measured on a Danfoss TEN2: loop ≈ 0.4 bar wide); to calibrate or
+scan.
 """
 struct ValveFriction{T <: Real}
     Δp::T
+    Δps::T
     τv::T
+    τσ::T
     w::T
 end
-ValveFriction(Δp; τv = 1.0, w = 0.05) = ValveFriction(promote(float(Δp), float(τv), float(w))...)
+function ValveFriction(Δp; Δps = Δp, τv = 1.0, τσ = 0.1, w = 0.05)
+    Δps >= Δp || throw(ArgumentError("ValveFriction: static friction Δps ≥ kinetic Δp"))
+    return ValveFriction(promote(float(Δp), float(Δps), float(τv), float(τσ), float(w))...)
+end
 
 """
     BulbTXV(model::ThermostaticValve; τ = 40.0, friction = nothing)
@@ -146,7 +154,7 @@ PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs
     PIValve(model, promote(float.((SH_set, Kp, Ti, τs, y0, y_min))...)...)
 
 n_valve_states(::BulbTXV{M, T, Nothing}) where {M, T} = 1
-n_valve_states(::BulbTXV{M, T, <:ValveFriction}) where {M, T} = 2
+n_valve_states(::BulbTXV{M, T, <:ValveFriction}) where {M, T} = 3
 n_valve_states(::PIValve) = 2
 
 """
@@ -352,7 +360,7 @@ function _path_rates!(dx, l::SuctionLine{N}, s, x, ls, p) where {N}
     end
     return nothing
 end
-_valve_state_names(v::BulbTXV) = n_valve_states(v) == 1 ? (:T_bulb,) : (:T_bulb, :SH_v)
+_valve_state_names(v::BulbTXV) = n_valve_states(v) == 1 ? (:T_bulb,) : (:T_bulb, :SH_v, :σ)
 _valve_state_names(::PIValve) = (:T_s, :I)
 
 # Cooper × 1.5 (as `evaporator_uvalue_twophase`) is h = c q^0.67: the constant c
@@ -549,8 +557,14 @@ end
 # valve state derivatives
 _valve_rates!(dx, v::BulbTXV{M, T, Nothing}, Tout, f, xv) where {M, T} = (dx[1] = (Tout - xv[1]) / v.τ; nothing)
 function _valve_rates!(dx, v::BulbTXV{M, T, <:ValveFriction}, Tout, f, xv) where {M, T}
+    fr = v.friction
+    e, σ = f.SH_meas - xv[2], xv[3]
+    Hk, Hs = f.H, f.H * fr.Δps / fr.Δp
+    Hσ = Hs - (Hs - Hk) * σ                                     # threshold: static when stuck, kinetic when sliding
+    target = inv(1 + exp(-(sqrt(e^2 + fr.w^2) - Hσ) / fr.w))   # sliding where |e| exceeds it
     dx[1] = (Tout - xv[1]) / v.τ
-    dx[2] = _dead_zone(f.SH_meas - xv[2], f.H, v.friction.w) / v.friction.τv
+    dx[2] = σ * _dead_zone(e, Hk, fr.w) / fr.τv
+    dx[3] = (target - σ) / fr.τσ
     return nothing
 end
 function _valve_rates!(dx, v::PIValve, Tout, f, xv)
@@ -810,7 +824,8 @@ function steady_residual!(r, x, s::EvaporatorValveLoop, t = 0.0)
 end
 _valve_rest!(r, v::BulbTXV{M, T, Nothing}, ls, xv) where {M, T} = (r[1] = ls.Tsens - xv[1]; nothing)
 # with friction any stem position inside the band is at rest: the centred one
-_valve_rest!(r, v::BulbTXV{M, T, <:ValveFriction}, ls, xv) where {M, T} = (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - xv[2]; nothing)
+_valve_rest!(r, v::BulbTXV{M, T, <:ValveFriction}, ls, xv) where {M, T} =
+    (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - xv[2]; r[3] = xv[3]; nothing)
 _valve_rest!(r, v::PIValve, ls, xv) = (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - v.SH_set; nothing)
 
 """

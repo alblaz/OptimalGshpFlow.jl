@@ -2501,3 +2501,24 @@ superheat gain ≈ 5× higher at low flow). Checks in the model (default machine
   "snap") is the next refinement.
 - The PI + MSS(Q, Te) map only reproduces its input (hunting where SH < MSS): an MSS dependence on
   Te is a calibration, not an explanation.
+
+### Stick-slip, plant gain, a first-principles MSS (2026-12-14)
+- `ValveFriction(Δp; Δps)`: static (breakaway) and kinetic friction, a sliding state σ: the stem
+  snaps by H_s − H_k at breakaway. Result: no stronger hunting — TXV ×1, kinetic 10–20 kPa, static
+  2–3 ×, brine +3.7 / −14.3 °C, −2 K step: all settle. A stuck valve lets the evaporator settle
+  and the snap stops inside the band; sustained stick-slip cycles need integral action (PI + sticky
+  valve), which a TXV has not. Friction hunts a TXV only where its loop gain is already high (×2).
+- Evaporator gain along a superheat sweep (fixed compressor speed, brine): dSH/dṁ rises ≈ 4× as
+  the superheat falls (brine −2.3 °C: 7.4 K/(g/s) at 2–3 K, 1.9 above 9 K): the short superheat
+  zone. Near low superheat the gain is ≈ 1.7× higher at cold brine (−14.3 °C: 11.3 at 1–2 K,
+  +3.7 °C: 6.7). (Elliott & Rasmussen's measured trend with flow is not comparable: their valve
+  sweep changed the flow 2.25×, ours ≈ 25 % at fixed compressor speed.)
+- First-principles MSS (no MSS input): PI (Kp 0.05, Ti 60 s, τs 10 s), suction line, linear
+  margin vs setpoint: the margin shrinks below ≈ 2.5 K, more at cold brine; unstable only at brine
+  −14.3 °C (Te −20.6 °C, 2.8 kW) for setpoints ≤ 1.5 K (warm brine stable down to 1 K). The trend
+  of practice (hunting at low evaporating temperature) from the plant gain alone; absolute values
+  low against measured MSS (3–14 K): the two-zone model has no mist / distributed dryout near zero
+  superheat, which would raise the outlet sensitivity further.
+Next: the standard map — the predicted MSS line (minimum stable setting vs capacity, Chen 2008 /
+Shang 2015 procedure with the ±0.5 K criterion, linear pre-screen + simulation) at standard brine
+inlet points and compressor speeds, for PI tunings and TXV static superheat.

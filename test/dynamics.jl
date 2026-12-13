@@ -141,19 +141,28 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     # valve friction: a stem state, the friction band from the saturation slope, a dead zone
     txf = BulbTXV(txv.model; τ = 30.0, friction = ValveFriction(1e4))
     Lf2 = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txf, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)
-    @test dynamic_state_names(Lf2) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_bulb, :SH_v)
-    xf2 = [xs; ls.SH]
-    rf = zeros(7); steady_residual!(rf, xf2, Lf2)
+    @test dynamic_state_names(Lf2) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_bulb, :SH_v, :σ)
+    xf2 = [xs; ls.SH; 0.0]
+    rf = zeros(8); steady_residual!(rf, xf2, Lf2)
     @test maximum(abs, rf) < 1e-10
     H = friction_band(Lf2, xf2)
     Te0 = T_dew(r, xs[1])
     dpdT = 2e3 / (T_dew(r, xs[1] + 1e3) - T_dew(r, xs[1] - 1e3))
     @test isapprox(H, 1e4 / dpdT; rtol = 2e-3) && 0.5 < H < 1.5
-    dxf = zeros(7)
-    for (off, sgn) in ((0.5H, 0), (2H, 1), (-2H, -1))         # stem inside the band: at rest; outside: follows
-        dynamics!(dxf, [xs; ls.SH - off], Lf2, 0.0)
+    dxf = zeros(8)
+    for (off, sgn) in ((0.5H, 0), (2H, 1), (-2H, -1))         # stem inside the band: at rest; outside: starts sliding
+        dynamics!(dxf, [xs; ls.SH - off; 0.0], Lf2, 0.0)       # stuck: the stem waits for σ
+        @test dxf[7] == 0 && (sgn == 0 ? abs(dxf[8]) < 0.01 : dxf[8] > 1)
+        dynamics!(dxf, [xs; ls.SH - off; 1.0], Lf2, 0.0)       # sliding: follows outside the kinetic band
         @test sgn == 0 ? abs(dxf[7]) < 0.01 : sign(dxf[7]) == sgn
     end
+    # stick-slip: between the kinetic and the static band a stuck stem stays, a sliding one moves
+    txs = BulbTXV(txv.model; τ = 30.0, friction = ValveFriction(1e4; Δps = 2e4))
+    Ls2 = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txs, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)
+    dynamics!(dxf, [xs; ls.SH - 1.5H; 0.0], Ls2, 0.0)
+    @test dxf[7] == 0 && dxf[8] < 0.01
+    dynamics!(dxf, [xs; ls.SH - 1.5H; 1.0], Ls2, 0.0)
+    @test dxf[7] > 0.1
 
     # superheat zone in cells: steady state close to one zone (same ε-NTU per cell), at rest there,
     # the mass matrix's balances (total and per cell) along dx/dt away from it
