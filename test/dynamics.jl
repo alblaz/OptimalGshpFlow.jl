@@ -76,6 +76,14 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     @test switch_condition(L, xf, Flooded, 1e-3) < 0 && switch_condition(L, xs, TwoZone, 1e-3) < 0
     xm = copy(xs); @test switch_mode!(xm, L, TwoZone, 1e-3) === Flooded && xm[2] == 1 && xm[5] == xm[4]
     @test switch_mode!(xm, L, Flooded, 1e-3) === TwoZone && xm[2] ≈ 1 - 2e-3 && xm[3] ≈ h_dew(r, xm[1])
+    # a state that is not finite (solver stages after a switch: the previous step re-evaluated in the
+    # new configuration) gives NaN derivatives, which the solver rejects, rather than an exception
+    # in the property splines (BoundsError with bounds checking, as in CI)
+    dxn = zeros(6)
+    for m in (TwoZone, Flooded)
+        dynamics!(dxn, fill(NaN, 6), L, 0.0, m)
+        @test all(isnan, dxn)
+    end
     # a large brine step floods the evaporator, which recovers to the new steady state
     Lf = loop(txv, t -> t < 10 ? Ts0 : Ts0 - 6.0)
     solf = simulate(Lf, xs, (0.0, 300.0); tstops = [10.0], saveat = [300.0], reltol = 1e-6, abstol = 1e-8)
