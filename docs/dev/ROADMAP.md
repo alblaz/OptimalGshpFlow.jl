@@ -2407,9 +2407,16 @@ Results (example machine, Tb 0 °C, 0.6 × design flow; inventory 31 g, evaporat
 - PI valve (Ti 60 s, τs 10 s): any θ ≥ 5 s destabilises Kp 0.05; stable up to Kp 0.02 (θ 10 s),
   0.01 (θ 20 s).
 - Brine inlet −2 → −10 °C at fixed θ: TXV margins *grow* (the bulb gain falls at low Te), PI margin
-  shrinks (Re −0.0024 → −0.0005 /s, still stable). Low-Te hunting as observed (user) needs a lag
-  that grows at low load: the transport/residence times scale with 1/ṁ (θ ∝ ṁ_ref/ṁ is the
-  natural next step), and the boiling coefficient falls with the flux; MSS gain law after.
+  shrinks (Re −0.0024 → −0.0005 /s, still stable).
+- The hunting results are conditional on θ, a parameter. Where the dead time comes from: fluid
+  transport (superheat zone + suction line) is < 1 s here; the main part is the distributed wall
+  and vapour along the superheat zone (cells of capacity / conductance in series), which two lumped
+  zones collapse into one lag; the bulb/sensor itself is τ. Its growth at low load follows the
+  heat-transfer coefficients (boiling with the flux, vapour with the flow), not simply 1/ṁ.
+  Next (user, 2026-12-13): let it emerge: superheat zone (wall and vapour) in n cells moving with the
+  boundary; identify first order + dead time from step responses at several brine temperatures
+  (against a finer discretisation, the literature on evaporator superheat FOPDT fits, and data if
+  available); `SensorDelay` then only the sensor line. MSS gain law after.
 Tests: boundary continuity of the two configurations (conserved quantities, flow, heat), flooded
 mass-matrix balances, state map, a −6 K step floods and recovers to the steady state, delay chain
 (27 tests, 21 s). JET clean (switched and plain loops, both valves, with and without delay).
