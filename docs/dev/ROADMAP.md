@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-12 (perf/explicit-vapour-states: step A, the fast cycle).
+Last updated: 2026-12-13 (feature/dynamic-evaporator: D1 in progress).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -2342,3 +2342,36 @@ Tests: the flashes against the (p, T) functions and Clapeyron's p–s flash, the
 the dew point (C¹), AD in h and p against central differences, the dew temperature (exact, dT/dp),
 `saturated_props` and `vapour_props_pT` against the separate calls. JET: the new functions clean with
 Float64 and Dual arguments. Test suite 290 → 299 s.
+
+## `feature/dynamic-evaporator` (D1, in progress, 2026-12-13)
+Library (`src/dynamics/evaporator.jl`; solver in the extension `OptimalGshpFlowOrdinaryDiffEqExt`,
+weak dependency `OrdinaryDiffEqRosenbrock`: `simulate`, Rodas5P with a finite-difference Jacobian):
+`DynamicEvaporator` (moving boundary, two zones, pure fluid, no refrigerant Δp; void model at a
+reference mass flux, Jensen's invariant mean void), `BulbTXV` (bulb lag τ), `PIValve` (PI on a
+lagged superheat sensor, smooth clamp, back-calculation anti-windup), `EvaporatorValveLoop`
+(scroll compressor at `speed(t)`, fixed `pc` and liquid `h_in`, brine `Ts_in(t)`), `dynamics!`
+(refrigerant mass matrix from the ForwardDiff Jacobian of the zones' conserved quantities; walls
+exchanged at the mean temperature as the boundary moves), `steady_residual!`, `loop_state`.
+Heat transfer: each zone's steady ε-NTU resistance split between brine–wall and wall–refrigerant
+by 1/h; brine quasi-steady, its properties at the zone mean (fixed point). At steady state the heat
+flows equal the steady `Evaporator` without refrigerant Δp: two-phase 0.005 %, superheat (after
+matching its density convention) the same; brine outlet 1e-4 K.
+Example `examples/dynamic_evaporator.jl` (`reference_point`: steady cycle without refrigerant Δp,
+`evaporator_loop`, `steady_state`, `step_response`, `linear_eigs`). Default machine, Tb 0 °C, 0.6 ×
+design brine flow:
+- TXV (generic, 3 + 4 K): steady superheat 6.45 K, Te −9.96 °C. Brine step −0.3 K: superheat dips
+  0.56 K, settles in ≈ 100 s (0.3 s of computing for 15 min). Brine step −2 K: the evaporating
+  pressure falls at once while the bulb lags, the valve opens (bulb superheat up), liquid floods the
+  evaporator: ξ → 1, superheat 0 within 4 s: the two-zone model ends (zone switching, D3, needed for
+  large transients).
+- Linearised stability (eigenvalues of `dynamics!`): TXV τ 20 / 40 / 80 s, brine inlet −2.3 …
+  −10.3 °C (Te down to −17 °C): stable everywhere (τ 20 s: a damped oscillation, period 70–230 s;
+  40–80 s: real, slowest 13–40 s). PI valve (Kp 0.02–0.2 /K, Ti 60 s, τs 10 s, setpoint 3.5 and
+  2 K, same brine range): stable everywhere, oscillatory mode period 9–30 s, ζ 0.35–0.5.
+  No hunting in the model as built.
+- Inference: a closure around a reassigned Newton variable left `_twophase_heat` un-inferred, the
+  first eigenvalue scan with the PI valve hung (39 min); now top-level helpers (Float64 Newton, one
+  final step in the argument type). Run scans per case at top level, logged.
+Tests (`test/dynamics.jl`, spline R290): steady state (Newton), dx/dt = 0 there, the steady ε-NTU
+identity, the mass matrix's balances in a transient (mass and energy, 1e-8), settling at the new
+steady state after a brine step, PI valve at its setpoint; `@inferred loop_state`.

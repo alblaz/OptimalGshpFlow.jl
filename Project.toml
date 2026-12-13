@@ -19,9 +19,11 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [weakdeps]
 NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
+OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 
 [extensions]
 OptimalGshpFlowNonlinearSolveExt = "NonlinearSolve"
+OptimalGshpFlowOrdinaryDiffEqExt = "OrdinaryDiffEqRosenbrock"
 
 [compat]
 Clapeyron = "0.6.30"
@@ -32,6 +34,7 @@ ForwardDiff = "0.10, 1"
 Interpolations = "0.15.1"
 LambertW = "1.0.0"
 NonlinearSolve = "4.4.0"
+OrdinaryDiffEqRosenbrock = "1.10, 2"
 Parameters = "0.12.3"
 RequiredInterfaces = "0.1.7"
 SpecialFunctions = "2"
@@ -41,7 +44,8 @@ julia = "1.10.9"
 
 [extras]
 NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
+OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "NonlinearSolve"]
+test = ["Test", "NonlinearSolve", "OrdinaryDiffEqRosenbrock"]
