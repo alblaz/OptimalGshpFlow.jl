@@ -34,10 +34,12 @@ end
     vapour_h_ps(r, p, s) -> h
 
 Enthalpy of superheated vapour at pressure `p` and entropy `s` (≥ the dew entropy), generic in the
-number type: [`h_ps`](@ref) (`phase = :vapor`) for a `ClapeyronRefrigerant`, Newton in T on
+number type: for a pure `ClapeyronRefrigerant` the (T, v) flash [`vapour_Tv_flash`](@ref), for a
+blend [`h_ps`](@ref) (`phase = :vapor`), Newton in T on
 `s_pT` (`∂s/∂T = cp/T`) from the dew point otherwise.
 """
-vapour_h_ps(r::ClapeyronRefrigerant, p, s) = h_ps(r, p, s; phase = :vapor)
+vapour_h_ps(r::ClapeyronRefrigerant, p, s) =      # `ispure` from the type: resolved at compile time
+    ispure(r) ? h_Tv(r, vapour_Tv_flash(r, p, s, :s; n = 5)...) : h_ps(r, p, s; phase = :vapor)
 vapour_h_ps(r::AbstractRefrigerant, p, s) = h_pT(r, p, _vapour_T_ps(r, p, s); phase = :vapor)
 
 # superheated-vapour temperature at (p, s): Newton in T on s_pT from the dew point
@@ -59,14 +61,9 @@ type, so the compressor can sit inside a residual; the spline `Refrigerant` goes
 superheat table instead of CoolProp, see [`vapour_h_ps`](@ref)).
 """
 function compression_state(r::AbstractRefrigerant, pe, Tsuc, Δp, pc, ηis)
-    h_in = h_pT(r, pe, Tsuc; phase = :vapor)
-    # adiabatic suction pressure drop: isenthalpic to pe − Δp (Newton in T, two steps)
-    ps, T = pe - Δp, Tsuc
-    for _ in 1:2
-        T -= (h_pT(r, ps, T; phase = :vapor) - h_in) / cp_pT(r, ps, T; phase = :vapor)
-    end
-    h_is = vapour_h_ps(r, pc, s_pT(r, ps, T; phase = :vapor))
-    return (h_in = h_in, h_out = h_in + (h_is - h_in) / ηis)
+    su = _suction_state(r, pe, Tsuc, Δp)      # adiabatic suction pressure drop (none: no work)
+    h_is = vapour_h_ps(r, pc, s_pT(r, su.p, su.T; phase = :vapor))
+    return (h_in = su.h, h_out = su.h + (h_is - su.h) / ηis)
 end
 
 # suction state at the compressor inlet: the evaporator outlet (pe, Tsuc) after an adiabatic

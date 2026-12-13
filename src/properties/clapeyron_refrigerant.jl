@@ -195,23 +195,31 @@ end
 _primal(x::ForwardDiff.Dual) = _primal(ForwardDiff.value(x))
 _primal(x) = x
 
-# Newton on ln p_sat(T) = ln p with Float64 values, then one Newton step with the (possibly Dual)
-# pressure: the step propagates the exact derivative dT/dp = 1/(p d ln p_sat/dT).
+# Newton on ln p_sat = ln p in x = 1/T (ln p_sat nearly linear in 1/T: Clausius–Clapeyron) with
+# Float64 values, value and slope from one dual evaluation; then one step with the (possibly Dual)
+# pressure from the last value and slope: the exact derivative dT/dp = 1/(p d ln p_sat/dT).
 # NaN outside (p_triple, p_crit).
+struct _TsatTag end
+function _lnpsat_slope(r::ClapeyronRefrigerant, T::Float64)
+    d = log(p_sat(r, ForwardDiff.Dual{_TsatTag}(T, 1.0)))
+    return ForwardDiff.value(d), ForwardDiff.partials(d, 1)
+end
 function _T_sat_superanc(r::ClapeyronRefrigerant, p)
     lnp = log(_primal(p))
-    lnpsat(T) = log(p_sat(r, T))
     Ttp, Tc = r.Ttriple, r.Tcrit
-    lnptp, lnpc = lnpsat(Ttp + 1e-6 * (Tc - Ttp)), log(r.pcrit)
+    lnptp, lnpc = log(r.ptriple), log(r.pcrit)
     lnptp < lnp < lnpc || return oftype(float(_primal(p)), NaN) * one(p)
     # initial guess: ln p linear in 1/T between the triple and critical points
     T = 1 / (1/Ttp + (lnp - lnptp) / (lnpc - lnptp) * (1/Tc - 1/Ttp))
+    f, slope = _lnpsat_slope(r, T)
     for _ in 1:30
-        ΔT = (lnpsat(T) - lnp) / ForwardDiff.derivative(lnpsat, T)
-        T = clamp(T - ΔT, Ttp + 1e-9, Tc - 1e-9)
-        abs(ΔT) < 1e-11 * T && break
+        T = clamp(1 / (1 / T + (f - lnp) / (slope * T^2)), Ttp + 1e-9, Tc - 1e-9)   # Newton in 1/T
+        fT, slope = _lnpsat_slope(r, T)
+        done = abs(fT - lnp) < 1e-13
+        f = fT
+        done && break
     end
-    return T - (lnpsat(T) - log(p)) / ForwardDiff.derivative(lnpsat, T)
+    return T - (f - log(p)) / slope
 end
 
 "Dew point temperature [K] at pressure `p` [Pa]."

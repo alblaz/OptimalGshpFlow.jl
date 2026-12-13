@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-12 (docs/effect-ledger: effect sizes, next steps).
+Last updated: 2026-12-12 (perf/explicit-vapour-states: step A, the fast cycle).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -98,7 +98,9 @@ After 7d (#102). User directions (2026-12-12):
 1. **Effect sizes** (`docs/effect-ledger`, this branch): `docs/dev/effects.md`, every effect studied,
    its size, when it matters and the simplest adequate model; keep it current with each branch
    (low-relevance effects too: they define what a simplified model may drop).
-2. **Simplified cycle** (`feature/simplified-cycle`): from the ledger, the leanest closed cycle that
+2. **Fast cycle** (step A, `perf/explicit-vapour-states`, done; replaces the simplified cycle, user
+   2026-12-12: the measurements below showed the cost in the properties, not the structure; the
+   reduced structure comes with D1). Was: **Simplified cycle** (`feature/simplified-cycle`): from the ledger, the leanest closed cycle that
    keeps the dominant effects (fixed subcooling, no refrigerant Δp, constant-efficiency pumps, no
    charge balance; scroll with speed, heating curve), checked against the full model on the
    optimal-flow study and the season (error, solve and compile time, convergence). The starting
@@ -2307,3 +2309,36 @@ spread follows the evaporator's holdup at part load (models that hold more liqui
 leave the condenser short: flash gas). BG as published (laminar C_o in the evaporator) is the most
 pessimistic of them; its plate variant is close to homogeneous.
 Tests: Bhagwat–Ghajar (direction, equal densities, AD), the plate variant, the inventory continuous as the outlet turns two-phase; `@inferred` on the default.
+
+## `perf/explicit-vapour-states` (step A, 2026-12-12)
+Question: what a simplified cycle would save. Measured (closed cycle, R290, Tb 0 °C, 19 unknowns):
+residual 143 µs (Clapeyron), 15.5 µs with the spline backend at the same COP1 (to 1e-7; vapour
+density 2e-8, dew enthalpy 5e-5 J/kg; also at Tb 8 / −5 °C and minimum speed); without the
+refrigerant Δp 128 µs (−11 %). The cost was in the properties: two thirds in the condenser, the
+rest mostly the compressor, in composite property operations. User decision: speed up the
+Clapeyron path without changing the physics, keep Clapeyron as the reference for the spline
+backend; then D1 from the standalone evaporator.
+
+Library (pure-fluid `ClapeyronRefrigerant`; blends keep the previous path):
+- `vapour_Tv_flash(r, p, y, :h | :s; n)`: superheated vapour at (p, h) or (p, s) by Newton in
+  (T, ln v) on Clapeyron's `∂2f` (Helmholtz energy, gradient, Hessian: p, h, s and their partials,
+  0.5 µs), from the saturated vapour; machine precision in 4–5 steps; below the dew point (solver
+  iterates) linear along the isobar with the dew cp (C¹; was a clamp at T_dew). Used by
+  `vapour_T_ph` (condenser discharge temperature: 26.6 → 6 µs) and `vapour_h_ps` (isentropic
+  compression: Clapeyron's p–s flash 30.8 → 5.4 µs).
+- `saturated_props(r, p)` → `(Td, Tb, hd, hb, ρd, ρb, cpb)` from one saturation evaluation (the
+  separate calls each solved it again): condenser zones, subcooling zone, `LongoJH`/`Longo2010`.
+- `vapour_props_pT(r, p, T)` → `(ρ, μ, λ, cp)` from one volume solve (desuperheating zone).
+- `_T_sat_superanc` (dew/bubble temperature at a pressure): Newton in 1/T, value and slope from
+  one dual evaluation, the triple-point guess from `ptriple`: 2.75 → 0.96 µs, exact (p_sat(T_dew)/p − 1
+  ≤ 1e-15), AD derivative unchanged.
+- `compression_state` used two Newton steps for the suction pressure drop also when Δp = 0 (four
+  property calls): now `_suction_state` (shortcut at Δp = 0, the same steps otherwise).
+Results: residual 143 → 46 µs (evaporator 15.6, compressor 9.5, condenser 20.8; spline 17.7), solve
+from a nearby point 14.7 → 6.7 ms, COP1 unchanged (to 1e-15); season (Stockholm bins, Clapeyron,
+run without compilation) ≈ 68 → 27 s, SCOP 5.984 / 4.769 unchanged. Left: CoolProp transport
+(μ, λ ≈ 1.5–2.5 µs each), the evaporator's two volume solves and its pressure-drop correlation.
+Tests: the flashes against the (p, T) functions and Clapeyron's p–s flash, the continuation below
+the dew point (C¹), AD in h and p against central differences, the dew temperature (exact, dT/dp),
+`saturated_props` and `vapour_props_pT` against the separate calls. JET: the new functions clean with
+Float64 and Dual arguments. Test suite 290 → 299 s.
