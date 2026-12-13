@@ -44,7 +44,7 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     x1 = sol.u[1]
     l1 = loop_state(Ls, x1, 11.0)
     dx1 = zeros(6); dynamics!(dx1, x1, Ls, 11.0)
-    J = dderivative(τ -> (c = OG._conserved(de, (x1[1:3] .+ τ .* dx1[1:3])..., h_in); [c[1] + c[2], c[3] + c[4]]), 0.0)   # along dx/dt
+    J = dderivative(τ -> collect(OG._inventory(Ls, [x1[1:3] .+ τ .* dx1[1:3]; x1[4:end]])), 0.0)   # along dx/dt
     @test abs(l1.m_in - l1.m_out) > 1e-5                                 # in the transient
     @test J[1] ≈ l1.m_in - l1.m_out rtol = 1e-8
     @test J[2] ≈ l1.m_in * h_in - l1.m_out * x1[3] + l1.Qr1 + l1.Qr2 rtol = 1e-8
@@ -62,8 +62,8 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     # conserved quantities, compressor flow, heat
     p1, hv1 = xs[1], h_dew(r, xs[1])
     xb = [p1, 1.0, hv1, xs[4], xs[4], xs[6]]
-    c2, cf = OG._conserved(de, p1, 1.0, hv1, h_in), OG._conserved_flooded(de, p1, hv1, h_in)
-    @test isapprox(c2[1] + c2[2], cf[1]; rtol = 1e-12) && isapprox(c2[3] + c2[4], cf[2]; rtol = 1e-12)
+    c2, cf = OG._inventory(L, xb, TwoZone), OG._inventory(L, xb, Flooded)
+    @test isapprox(c2[1], cf[1]; rtol = 1e-12) && isapprox(c2[2], cf[2]; rtol = 1e-12)
     lt, lf = loop_state(L, xb, 0.0, TwoZone), loop_state(L, xb, 0.0, Flooded)
     @test isapprox(lt.m_out, lf.m_out; rtol = 1e-9) && isapprox(lt.Qr1, lf.Qr1; rtol = 1e-9) && lf.x_out ≈ 1
     # flooded: the mass matrix gives the balances of the one zone; the state map at a switch
@@ -82,6 +82,8 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     dxn = zeros(6)
     for m in (TwoZone, Flooded)
         dynamics!(dxn, fill(NaN, 6), L, 0.0, m)
+        @test all(isnan, dxn)
+        dynamics!(dxn, [-xs[1]; xs[2:end]], L, 0.0, m)           # trial stage at a negative pressure (CI)
         @test all(isnan, dxn)
     end
     # a large brine step floods the evaporator, which recovers to the new steady state
@@ -102,4 +104,46 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     @test maximum(abs, rd) < 1e-10
     dxd = zeros(8); xd[6] += 1.0; dynamics!(dxd, xd, Ld, 0.0)
     @test dxd[6] ≈ -1 / 5 && dxd[7] ≈ 1 / 5 && dxd[8] == 0                # lags θ/n = 5 s
+
+    # suction line: the bulb on the pipe wall, the vapour exchanging with it (Gnielinski at the flow)
+    sl = SuctionLine(n = 2)
+    Lp = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txv, pc = pc, h_in = h_in, Ts_in = t -> Ts0,
+                             speed = t -> 1.0, delay = sl)
+    @test dynamic_state_names(Lp) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_p1, :T_p2, :T_bulb)
+    xp2 = [xs[1:5]; xs[6]; xs[6]; xs[6]]
+    rp = zeros(8); steady_residual!(rp, xp2, Lp)
+    @test maximum(abs, rp) < 1e-10
+    xp2[6] -= 1.0; xp2[7] -= 2.0
+    dxp = zeros(8); dynamics!(dxp, xp2, Lp, 0.0)
+    lsp = loop_state(Lp, xp2, 0.0)
+    ρv, μv, λv, cpv = OG.vapour_props_pT(r, xs[1], lsp.Tout)
+    hp = OG.nusselt_circularpipe(4lsp.m_out / (π * sl.D * μv), μv * cpv / λv) * λv / sl.D
+    a = exp(-hp * π * sl.D * sl.L / 2 / (lsp.m_out * cpv))
+    Tv1 = xp2[6] + (lsp.Tout - xp2[6]) * a
+    @test dxp[6] ≈ lsp.m_out * cpv * (lsp.Tout - Tv1) / (pipe_heat_capacity(sl) / 2) rtol = 1e-10
+    @test dxp[7] ≈ lsp.m_out * cpv * (Tv1 - (xp2[7] + (Tv1 - xp2[7]) * a)) / (pipe_heat_capacity(sl) / 2) rtol = 1e-10
+    @test dxp[8] ≈ (xp2[7] - xp2[8]) / txv.τ && sensor_time_constant(Lp, xp2, 0.0) ≈ pipe_heat_capacity(sl) / (hp * π * sl.D * sl.L)
+
+    # superheat zone in cells: steady state close to one zone (same ε-NTU per cell), at rest there,
+    # the mass matrix's balances (total and per cell) along dx/dt away from it
+    de3 = DynamicEvaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = phx, Vs = 3e-4, G_void = 8.0, cells = 3)
+    L3 = EvaporatorValveLoop(evaporator = de3, compressor = sc, valve = txv, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)
+    @test ncells(de3) == 3 && dynamic_state_names(L3) == (:p, :ξ, :h_1, :h_2, :h_out, :Tw1, :Tw2_1, :Tw2_2, :Tw2_3, :T_bulb)
+    hv0 = h_dew(r, xs[1])
+    x30 = [xs[1], xs[2], hv0 + (xs[3] - hv0) / 3, hv0 + 2 * (xs[3] - hv0) / 3, xs[3], xs[4], xs[5], xs[5], xs[5], xs[6]]
+    x3, its3 = newton_solve((du, x) -> steady_residual!(du, x, L3), x30; tol = 1e-12)
+    l3 = loop_state(L3, x3, 0.0)
+    @test its3 > 0 && isapprox(l3.Qr1 + l3.Qr2, ls.Qr1 + ls.Qr2; rtol = 5e-3) && isapprox(l3.SH, ls.SH; atol = 0.2)
+    @test x3[3] < x3[4] < x3[5] && x3[7] < x3[8] < x3[9]              # vapour and wall warmer towards the outlet
+    dx3 = zeros(10); dynamics!(dx3, x3, L3, 0.0)
+    @test maximum(abs, dx3[2:end]) < 1e-8
+    xp = copy(x3); xp[2] -= 0.02; xp[7] += 0.5                          # off the steady state (ṁ_in = ṁ_out still)
+    dynamics!(dx3, xp, L3, 0.0)
+    lp = loop_state(L3, xp, 0.0)
+    J3 = dderivative(τ -> collect(OG._inventory(L3, [xp[1:5] .+ τ .* dx3[1:5]; xp[6:end]])), 0.0)
+    @test isapprox(J3[1], lp.m_in - lp.m_out; atol = 1e-10) && isapprox(J3[2], lp.m_in * h_in - lp.m_out * xp[5] + lp.Qr1 + lp.Qr2; rtol = 1e-8)
+    # last cell: its energy with the flow in at h_2 and out at h_out (the flow in from the mass balance)
+    cc(τ) = collect(OG._conserved(de3, xp[1] + τ * dx3[1], xp[2] + τ * dx3[2], (xp[3] + τ * dx3[3], xp[4] + τ * dx3[4], xp[5] + τ * dx3[5]), h_in))
+    dc = dderivative(cc, 0.0)
+    @test isapprox(dc[8] + xp[1] * dc[9], (dc[5] + lp.m_out) * xp[4] - lp.m_out * xp[5] + lp.Qr_cells[3]; rtol = 1e-8)
 end
