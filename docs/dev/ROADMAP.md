@@ -2420,3 +2420,20 @@ Results (example machine, Tb 0 °C, 0.6 × design flow; inventory 31 g, evaporat
 Tests: boundary continuity of the two configurations (conserved quantities, flow, heat), flooded
 mass-matrix balances, state map, a −6 K step floods and recovers to the steady state, delay chain
 (27 tests, 21 s). JET clean (switched and plain loops, both valves, with and without delay).
+
+## `feature/superheat-cells` (2026-12-13, in progress; stacked on #106)
+Library: `DynamicEvaporator(; cells = N)`: superheat zone in N equal cells moving with the boundary
+(states h_1 … h_out, Tw2_1 … Tw2_N; per-cell energy with the inter-cell flows eliminated from the
+outlet, ε-NTU per cell from its refrigerant inlet, walls exchanged at the moving cell boundaries).
+N = 1 is the previous model exactly (all earlier tests unchanged).
+Result (example machine, TXV ×2, τ 20 s, no `SensorDelay`): the distributed superheat zone does
+**not** supply the lag. Least-damped eigenvalue −0.217 / −0.219 / −0.220 / −0.221 s⁻¹ for N = 1 /
+2 / 4 / 8; open-loop superheat after a 5 % speed step (valve frozen): t10 1.0–1.25 s, t63 3.75 s,
+t90 7.25 s for N = 1 and 8 alike. Each cell's wall is fed by the brine in parallel, and the vapour
+transport in series is ≪ 1 s, so cells in series add no delay: the plate evaporator's own superheat
+response is ≈ 1 s + 4 s here. One zone is adequate (an effect for the ledger: N > 1 changes
+nothing). The 10–20 s dead time that makes the loops hunt must come from outside the plate model:
+candidates the suction pipe wall between evaporator and bulb (series thermal lag, τ = C_pipe/(h A),
+h ∝ ṁ^0.8: computable and flow-dependent), the bulb, and the lumped two-phase zone (front over the
+wall). Tests: 3-cell steady state, at rest there, total and per-cell mass-matrix balances (33 tests,
+31 s: + 10 s for the N = 3 compile).

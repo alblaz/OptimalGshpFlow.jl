@@ -52,17 +52,22 @@ eev(r; SH_set = 3.5, kw...) = PIValve(ElectronicValve(r, DESIGN.Qnom, DESIGN.Te,
 
 # the loop at the reference point; inputs default to the reference's (constant)
 function evaporator_loop(r, ref; valve, Ts_in = t -> ref.Ts_in, speed = t -> 1.0, void = BhagwatGhajar(),
-                         delay = SensorDelay(0.0; n = 0))
+                         delay = SensorDelay(0.0; n = 0), cells = 1)
     de = DynamicEvaporator(refrigerant = r, secondaryfluid = BRINE_PROPS, plateheatexchanger = PHX, Vs = ref.Vs,
-                           G_void = OptimalGshpFlow.channel_mass_flux(PHX, ref.m), secondary_htc = BRINE_HTC, void = void)
+                           G_void = OptimalGshpFlow.channel_mass_flux(PHX, ref.m), secondary_htc = BRINE_HTC, void = void,
+                           cells = cells)
     return EvaporatorValveLoop(evaporator = de, compressor = ref.sc, valve = valve, pc = ref.pc, h_in = ref.h_liq,
                                Ts_in = Ts_in, speed = speed, delay = delay)
 end
 
 # a guess of the state from the reference point (walls between brine and refrigerant)
 initial_state(loop, ref) = _initial_state(loop.valve, loop, ref)
-_x_ref(loop, ref) = [ref.p, ref.xs, h_pT(loop.evaporator.refrigerant, ref.p, ref.T_suc; phase = :vapor), ref.Te + 2.0, ref.Ts_in - 1.0,
-                     fill(ref.T_suc, OptimalGshpFlow.n_delay_states(loop.delay))...]
+function _x_ref(loop, ref)
+    r, N = loop.evaporator.refrigerant, ncells(loop.evaporator)
+    hv, ho = h_dew(r, ref.p), h_pT(r, ref.p, ref.T_suc; phase = :vapor)
+    return [ref.p, ref.xs, (hv .+ (ho - hv) .* (1:N) ./ N)..., ref.Te + 2.0, fill(ref.Ts_in - 1.0, N)...,
+            fill(ref.T_suc, OptimalGshpFlow.n_delay_states(loop.delay))...]
+end
 _initial_state(::BulbTXV, loop, ref) = [_x_ref(loop, ref); ref.T_suc]
 _initial_state(v::PIValve, loop, ref) = [_x_ref(loop, ref); ref.T_suc; 0.0]
 
@@ -88,7 +93,7 @@ function step_response(loop, x0; T = 3600.0, t_step = 60.0, saveat = 5.0, reltol
     return (retcode = sol.retcode, t = sol.t, rows = rows, stats = sol.stats, switches = sol.prob.p.switches)
 end
 
-# a steady state with the delay chain inserted (states of a loop without delay → with n lags)
+# a steady state with the delay chain inserted (one-cell loop without delay → with n lags)
 with_delay_states(x, n) = [x[1:5]; fill(x[6], n); x[6:end]]
 
 # limit cycle of a simulation after `from` [s]: mean period between floodbacks, mean floodback

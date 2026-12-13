@@ -7,26 +7,32 @@ state (valve inlet), with the brine inlet temperature and the compressor speed a
 
 Moving boundary, two zones (two-phase from the valve, superheat to the outlet), pure fluid, no
 refrigerant pressure drop. States: evaporating pressure `p`, two-phase length fraction `ξ`, outlet
-enthalpy `h_out`, wall temperatures `Tw1`, `Tw2`, and the valve's states. The refrigerant balances are
+enthalpy `h_out`, wall temperatures `Tw1`, `Tw2`, and the valve's states. The superheat zone can be
+split into N cells of equal length moving with the boundary (enthalpies h₁ … h_N = h_out, walls
+Tw2₁ … Tw2_N): its distributed lag (the wall and vapour along the zone), which one lumped zone
+collapses into a first-order response; N = 1 is the two-zone model. The refrigerant balances are
 written for the conserved quantities of the zones (mass `M_k`, internal energy `U_k = ∫(ρh − p) dV`),
 whose derivatives in the states (ForwardDiff) form the mass matrix; the interface flow is eliminated:
 - total mass: d(M₁ + M₂)/dt = ṁ_in − ṁ_out;
 - total energy: d(U₁ + U₂)/dt = ṁ_in h_in − ṁ_out h_out + Q_r1 + Q_r2;
 - superheat zone: dU₂/dt − h_v dM₂/dt + p dV₂/dt = −ṁ_out (h_out − h_v) + Q_r2 (its energy minus the
   enthalpy carried by the interface flow ṁ₁₂ = dM₂/dt + ṁ_out, at the saturated vapour, and the
-  boundary work).
+  boundary work); with N cells, for each cell k (h₀ = h_v, the flows between cells eliminated from
+  the outlet, ṁ_k,k+1 = ṁ_out + Σ_{j>k} dM_j/dt):
+  dU_k/dt + p dV_k/dt − h_{k−1} dM_k/dt − (h_{k−1} − h_k) Σ_{j>k} dM_j/dt = ṁ_out (h_{k−1} − h_k) + Q_rk.
 Two-phase zone mean density from the void model over the inlet quality to 1 at a fixed reference
 mass flux (Jensen & Tummescheit 2002: mean void invariant in time), its mean ρh = ᾱ ρ_v h_v +
-(1 − ᾱ) ρ_l h_l; superheat zone at the vapour state (p, (h_v + h_out)/2).
+(1 − ᾱ) ρ_l h_l; superheat cells at the vapour states (p, (h_{k−1} + h_k)/2).
 
 Heat transfer: the brine (quasi-steady: ≈ 1 s residence time) meets the superheat zone first. In each
 zone the thermal resistance between the brine inlet and the refrigerant is that of the steady
 ε-NTU model of `Evaporator` (two-phase: 1 − e^(−NTU), Cooper × 1.5 boiling; superheat: counter-flow
 with the vapour capacity, Wanniarachchi), split between the brine–wall and wall–refrigerant sides in
 proportion to 1/h_brine and 1/h_ref: the heat flows of the steady evaporator at steady state, a wall
-temperature between in the transients. Walls: one temperature per zone, share ξ (1 − ξ) of the
-plates' heat capacity; when the boundary moves the wall is exchanged at the mean of the two
-temperatures (conservative).
+temperature between in the transients; each superheat cell as a counter-flow ε-NTU from its
+refrigerant inlet (brine through the cells from the outlet end). Walls: one temperature per zone or
+cell, share of the plates' heat capacity by length; when the boundaries move the wall is exchanged
+at the mean of the adjacent temperatures (conservative).
 
 Zone switching (user 2026-12-13: floodback, hunting): when the two-phase zone reaches the outlet
 (ξ → 1 − δ) the evaporator becomes *flooded*: one two-phase zone over the whole plate, outlet quality
@@ -38,14 +44,16 @@ Mass and energy are conserved across a switch up to O(δ) (the superheat zone's 
 
 """
     DynamicEvaporator(; refrigerant, secondaryfluid, plateheatexchanger, Vs, G_void,
-                      void = BhagwatGhajar(), secondary_htc = Wanniarachchi(), Cw = plate_heat_capacity(plateheatexchanger))
+                      void = BhagwatGhajar(), secondary_htc = Wanniarachchi(), Cw = plate_heat_capacity(plateheatexchanger),
+                      cells = 1)
 
 Plate evaporator for dynamic simulation (moving boundary, two zones; pure fluid, no refrigerant
 pressure drop): brine volume flow `Vs` [m³/s], void-fraction model `void` evaluated at the
-reference mass flux `G_void` [kg/(m² s)] (time-invariant mean void), wall heat capacity `Cw` [J/K].
+reference mass flux `G_void` [kg/(m² s)] (time-invariant mean void), wall heat capacity `Cw` [J/K],
+the superheat zone in `cells` cells moving with the boundary (its distributed lag; 1: one zone).
 See [`EvaporatorValveLoop`](@ref) for the states and equations.
 """
-struct DynamicEvaporator{R <: AbstractRefrigerant, S <: SecondaryFluid, P <: PlateHeatExchanger, W <: PlateHeatTransfer,
+struct DynamicEvaporator{N, R <: AbstractRefrigerant, S <: SecondaryFluid, P <: PlateHeatExchanger, W <: PlateHeatTransfer,
                          V <: VoidFraction, T <: Real}
     refrigerant::R
     secondaryfluid::S
@@ -58,11 +66,17 @@ struct DynamicEvaporator{R <: AbstractRefrigerant, S <: SecondaryFluid, P <: Pla
     V::T                     # refrigerant-side volume [m³]
 end
 function DynamicEvaporator(; refrigerant, secondaryfluid, plateheatexchanger, Vs, G_void, void::VoidFraction = BhagwatGhajar(),
-                           secondary_htc::PlateHeatTransfer = Wanniarachchi(), Cw = plate_heat_capacity(plateheatexchanger))
+                           secondary_htc::PlateHeatTransfer = Wanniarachchi(), Cw = plate_heat_capacity(plateheatexchanger),
+                           cells::Int = 1)
+    cells >= 1 || throw(ArgumentError("DynamicEvaporator: cells ≥ 1"))
     Vs, G_void, Cw = promote(float(Vs), float(G_void), float(Cw))
-    return DynamicEvaporator(refrigerant, secondaryfluid, plateheatexchanger, secondary_htc, void, Vs, G_void, Cw,
-                             oftype(Vs, channel_volume(plateheatexchanger)))
+    return _dynamic_evaporator(Val(cells), refrigerant, secondaryfluid, plateheatexchanger, secondary_htc, void, Vs, G_void, Cw,
+                               oftype(Vs, channel_volume(plateheatexchanger)))
 end
+_dynamic_evaporator(::Val{N}, r::R, sf::S, phx::P, w::W, v::V, Vs::T, G::T, Cw::T, Vol::T) where {N, R, S, P, W, V, T} =
+    DynamicEvaporator{N, R, S, P, W, V, T}(r, sf, phx, w, v, Vs, G, Cw, Vol)
+"Number of cells of the superheat zone of a [`DynamicEvaporator`](@ref)."
+ncells(::DynamicEvaporator{N}) where {N} = N
 
 """
     plate_heat_capacity(phx; t = 0.0004, ρ = 7900.0, c = 500.0) -> Cw [J/K]
@@ -144,8 +158,9 @@ pressure `pc`, and a [`ScrollCompressor`](@ref) `compressor` drawing the outlet 
 speed `speed(t)`; brine inlet temperature `Ts_in(t)` [K]. Inputs are functions of time [s]. The bulb
 or sensor sees the outlet temperature through `delay` ([`SensorDelay`](@ref)).
 
-States `x` (`dynamic_state_names`): `p` [Pa], `ξ` (two-phase share of the plate length), `h_out`
-[J/kg], `Tw1`, `Tw2` [K], the delay's (`T_d1 …`), then the valve's (`T_bulb`; or `T_s`, `I`). [`dynamics!`](@ref) gives
+States `x` (`dynamic_state_names`): `p` [Pa], `ξ` (two-phase share of the plate length), the
+superheat cells' outlet enthalpies (`h_1 …`, `h_out`) [J/kg], `Tw1`, the superheat cells' walls
+(`Tw2`, or `Tw2_1 …`) [K], the delay's (`T_d1 …`), then the valve's (`T_bulb`; or `T_s`, `I`). [`dynamics!`](@ref) gives
 `dx/dt`; [`steady_residual!`](@ref) the scaled steady-state equations; [`loop_state`](@ref) the
 quantities of a state (superheat, flows, heat).
 """
@@ -166,19 +181,27 @@ function EvaporatorValveLoop(; evaporator, compressor::ScrollCompressor, valve, 
 end
 
 dynamic_state_names(s::EvaporatorValveLoop) =
-    (:p, :ξ, :h_out, :Tw1, :Tw2, _delay_state_names(s.delay)..., _valve_state_names(s.valve)...)
+    (:p, :ξ, _h_names(s.evaporator)..., :Tw1, _tw_names(s.evaporator)..., _delay_state_names(s.delay)..., _valve_state_names(s.valve)...)
+_h_names(::DynamicEvaporator{N}) where {N} = (ntuple(k -> Symbol(:h_, k), Val(N - 1))..., :h_out)
+_tw_names(::DynamicEvaporator{N}) where {N} = N == 1 ? (:Tw2,) : ntuple(k -> Symbol(:Tw2_, k), Val(N))
 _delay_state_names(::SensorDelay{N}) where {N} = ntuple(i -> Symbol(:T_d, i), Val(N))
-# first valve state; temperature reaching the bulb or sensor
-_iv(s::EvaporatorValveLoop) = 6 + n_delay_states(s.delay)
+# state layout: p, ξ, h_1 … h_N (= h_out), Tw1, Tw2_1 … Tw2_N, delay, valve
+_ih(s::EvaporatorValveLoop) = 2 + ncells(s.evaporator)            # h_out
+_iTw1(s::EvaporatorValveLoop) = 3 + ncells(s.evaporator)
+_id(s::EvaporatorValveLoop) = 4 + 2 * ncells(s.evaporator)        # first delay state
+_iv(s::EvaporatorValveLoop) = _id(s) + n_delay_states(s.delay)    # first valve state
 _valve_states(s, x) = view(x, _iv(s):length(x))
-_sensed(s::EvaporatorValveLoop, x, Tout) = n_delay_states(s.delay) == 0 ? Tout : x[5 + n_delay_states(s.delay)]
+_hs(s::EvaporatorValveLoop, x) = ntuple(k -> x[2 + k], Val(ncells(s.evaporator)))
+_tws(s::EvaporatorValveLoop, x) = ntuple(k -> x[_iTw1(s) + k], Val(ncells(s.evaporator)))
+# temperature reaching the bulb or sensor
+_sensed(s::EvaporatorValveLoop, x, Tout) = n_delay_states(s.delay) == 0 ? Tout : x[_iv(s) - 1]
 # delay chain rates (none without lags)
 function _delay_rates!(dx, s::EvaporatorValveLoop, x, Tout)
     N = n_delay_states(s.delay)
     N == 0 && return nothing
-    k = N / s.delay.θ
-    dx[6] = k * (Tout - x[6])
-    for i in 7:(5 + N)
+    k, i0 = N / s.delay.θ, _id(s)
+    dx[i0] = k * (Tout - x[i0])
+    for i in (i0 + 1):(i0 + N - 1)
         dx[i] = k * (x[i - 1] - x[i])
     end
     return nothing
@@ -200,8 +223,9 @@ function _zone_properties(e::DynamicEvaporator, p, h_out, h_in)
     return (Te = Te, hl = hl, hv = hv, ρl = ρl, ρv = ρv, x_in = x_in, Tout = Tout)
 end
 
-# conserved quantities (M₁, M₂, U₁, U₂, V₂) of the refrigerant zones at (p, ξ, h_out)
-function _conserved(e::DynamicEvaporator, p, ξ, h_out, h_in)
+
+# conserved quantities of the zones at (p, ξ, h_1 … h_N): SVector (M₁, U₁, M₂₁ … M₂N, U₂₁ … U₂N, V_cell)
+function _conserved(e::DynamicEvaporator{N}, p, ξ, hs::NTuple{N}, h_in) where {N}
     r, V = e.refrigerant, e.V
     sat = saturation_props(e.void, r, p)
     ρl, ρv = sat[1], sat[2]
@@ -210,10 +234,27 @@ function _conserved(e::DynamicEvaporator, p, ξ, h_out, h_in)
     ρ1 = twophase_density(e.void, sat, x_in, one(x_in), e.G_void, plate_flow(e.plateheatexchanger, 1))
     α1 = (ρl - ρ1) / (ρl - ρv)                                   # mean void fraction
     ρh1 = α1 * ρv * hv + (1 - α1) * ρl * hl
-    h2 = (hv + h_out) / 2
-    ρ2 = ρ_pT(r, p, vapour_T_ph(r, p, h2); phase = :vapor)
-    V1, V2 = ξ * V, (1 - ξ) * V
-    return (V1 * ρ1, V2 * ρ2, V1 * (ρh1 - p), V2 * (ρ2 * h2 - p), V2)
+    V1, Vc = ξ * V, (1 - ξ) * V / N
+    ρc = ntuple(k -> ρ_pT(r, p, vapour_T_ph(r, p, (_h_prev(hs, hv, k) + hs[k]) / 2); phase = :vapor), Val(N))
+    Mc = ntuple(k -> Vc * ρc[k], Val(N))
+    Uc = ntuple(k -> Vc * (ρc[k] * (_h_prev(hs, hv, k) + hs[k]) / 2 - p), Val(N))
+    return SVector(V1 * ρ1, V1 * (ρh1 - p), Mc..., Uc..., Vc)
+end
+# enthalpy at the inlet of superheat cell k (the dew point for the first)
+_h_prev(hs, hv, k) = k == 1 ? oftype(hs[1], hv) : hs[k - 1]
+
+# refrigerant mass and internal energy of the evaporator in the configuration `mode`
+function _inventory(s::EvaporatorValveLoop, x, mode::EvaporatorMode = TwoZone)
+    e = s.evaporator
+    mode === Flooded && return _conserved_flooded(e, x[1], x[_ih(s)], s.h_in)
+    N = ncells(e)
+    c = _conserved(e, x[1], x[2], _hs(s, x), s.h_in)
+    M, U = c[1], c[2]
+    for k in 1:N
+        M += c[2 + k]
+        U += c[2 + N + k]
+    end
+    return (M, U)
 end
 
 # flooded: conserved mass and internal energy (M, U) of one two-phase zone from x_in to x_out
@@ -233,39 +274,51 @@ end
 
 # heat flows of the two zones (brine → wall `Qb`, wall → refrigerant `Qr`) and the brine temperatures;
 # brine properties at the zone's mean temperature (as the steady model), by a short fixed point
-function _zone_heat(e::DynamicEvaporator, zp, p, ξ, h_out, Tw1, Tw2, Ts_in, m_out)
+function _zone_heat(e::DynamicEvaporator{N}, zp, p, ξ, hs, Tw1, Tw2s, Ts_in, m_out) where {N}
     r, phx = e.refrigerant, e.plateheatexchanger
-    Te, Tout = zp.Te, zp.Tout
-    # superheat zone (brine enters here): counter-flow ε-NTU with the vapour's mean capacity
-    Tm = (Te + Tout) / 2
-    vprops = vapour_props_pT(r, p, Tm)
-    ρout = ρ_pT(r, p, Tout; phase = :vapor)
-    hr2 = h_platehex_wanniarachchi(m_out / ρout, phx, (ρout, vprops[2], vprops[3], vprops[4]))   # as `Evaporator`: ρ at the outlet
-    ΔTsup = Tout - Te
-    Cref = ΔTsup > 1e-6 ? m_out * (h_out - zp.hv) / ΔTsup : m_out * vprops[4]     # mean vapour capacity
-    z2 = _superheat_heat(e, Ts_in, Ts_in, ξ, Te, Tw2, hr2, Cref)
-    for _ in 1:3
-        z2 = _superheat_heat(e, Ts_in, (Ts_in + z2.Ts_m) / 2, ξ, Te, Tw2, hr2, Cref)
+    Te = zp.Te
+    Tn = ntuple(k -> vapour_T_ph(r, p, hs[k]), Val(N))            # cell outlet temperatures (Tn[N] = Tout)
+    F = promote_type(typeof(p), typeof(ξ), eltype(Tn), typeof(Tw1), typeof(Tw2s[1]), typeof(Ts_in), typeof(m_out))
+    Qb, Qr = MVector{N, F}(undef), MVector{N, F}(undef)
+    Ts = convert(F, Ts_in)
+    # superheat cells from the outlet (brine inlet) to the boundary: counter-flow ε-NTU with the cell's
+    # mean vapour capacity, from the cell's refrigerant inlet temperature
+    for k in N:-1:1
+        Ti = k == 1 ? convert(F, Te) : convert(F, Tn[k - 1])
+        hi = k == 1 ? convert(F, zp.hv) : convert(F, hs[k - 1])
+        To = Tn[k]
+        vprops = vapour_props_pT(r, p, (Ti + To) / 2)
+        ρo = ρ_pT(r, p, To; phase = :vapor)
+        hr = h_platehex_wanniarachchi(m_out / ρo, phx, (ρo, vprops[2], vprops[3], vprops[4]))   # as `Evaporator`: ρ at the outlet
+        ΔT = To - Ti
+        Cref = ΔT > 1e-6 ? m_out * (hs[k] - hi) / ΔT : m_out * vprops[4]        # mean vapour capacity
+        a = (1 - ξ) / N
+        z = _superheat_heat(e, Ts, Ts, a, Ti, Tw2s[k], hr, Cref)
+        for _ in 1:3
+            z = _superheat_heat(e, Ts, (Ts + z.Ts_m) / 2, a, Ti, Tw2s[k], hr, Cref)
+        end
+        Qb[k], Qr[k], Ts = z.Qb, z.Qr, z.Ts_m
     end
     # two-phase zone: isothermal refrigerant, ε = 1 − e^(−NTU), Cooper's flux dependence solved for q
-    z1 = _twophase_heat(e, z2.Ts_m, z2.Ts_m, p, ξ, Te, Tw1)
+    z1 = _twophase_heat(e, Ts, Ts, p, ξ, Te, Tw1)
     for _ in 1:3
-        z1 = _twophase_heat(e, z2.Ts_m, (z2.Ts_m + z1.Ts_out) / 2, p, ξ, Te, Tw1)
+        z1 = _twophase_heat(e, Ts, (Ts + z1.Ts_out) / 2, p, ξ, Te, Tw1)
     end
-    return (Qb1 = z1.Qb, Qr1 = z1.Qr, Qb2 = z2.Qb, Qr2 = z2.Qr, Ts_m = z2.Ts_m, Ts_out = z1.Ts_out, hr1 = z1.hr, hr2 = hr2)
+    return (Qb1 = z1.Qb, Qr1 = z1.Qr, Qb2 = Tuple(Qb), Qr2 = Tuple(Qr), Ts_m = Ts, Ts_out = z1.Ts_out, hr1 = z1.hr)
 end
 
 _brine_props(sf, T) = (sf.ρ(T), sf.μ(T), sf.λ(T), sf.cp(T))
 
-# superheat zone with the brine properties at Tsm: resistance of the steady ε-NTU split at the wall
-function _superheat_heat(e::DynamicEvaporator, Ts_in, Tsm, ξ, Te, Tw2, hr2, Cref)
+# superheat cell (plate share `a`, refrigerant inlet `Te`) with the brine properties at Tsm: resistance
+# of the steady ε-NTU split at the wall
+function _superheat_heat(e::DynamicEvaporator, Ts_in, Tsm, a, Te, Tw2, hr2, Cref)
     sf, phx = e.secondaryfluid, e.plateheatexchanger
     bp = _brine_props(sf, Tsm)
     Cb = bp[1] * bp[4] * e.Vs
     hb = h_plate(e.secondary_htc, e.Vs, phx, bp)
     Cmin, Cmax = min(Cref, Cb), max(Cref, Cb)
     U = inv(inv(hb) + inv(hr2))
-    NTU = U * phx.A * (1 - ξ) / Cmin
+    NTU = U * phx.A * a / Cmin
     Cr = Cmin / Cmax
     ε = (1 - exp(-NTU * (1 - Cr))) / (1 - Cr * exp(-NTU * (1 - Cr)))
     Rt = inv(ε * Cmin)
@@ -349,30 +402,35 @@ Quantities of the state `x` at time `t` in the configuration `mode` ([`Evaporato
 evaporating (dew) temperature `Te`, outlet temperature `Tout`, superheat `SH` (outlet) and `SH_meas`
 (bulb or sensor), outlet quality `x_out` (1 with a superheat zone), valve flow `m_in` and opening `y`
 (NaN for a thermostatic valve), compressor flow `m_out`, heat flows (`Qb1`, `Qb2` from the brine,
-`Qr1`, `Qr2` to the refrigerant), brine outlet `Ts_out`, inputs `Ts_in`, `speed`.
+`Qr1`, `Qr2` to the refrigerant; per superheat cell `Qb_cells`, `Qr_cells`), brine outlet `Ts_out`,
+inputs `Ts_in`, `speed`.
 """
 loop_state(s::EvaporatorValveLoop, x, t, mode::EvaporatorMode = TwoZone) =
     mode === Flooded ? _loop_state_flooded(s, x, t) : _loop_state_two_zone(s, x, t)
 
 function _loop_state_two_zone(s::EvaporatorValveLoop, x, t)
     e = s.evaporator
-    p, ξ, h_out, Tw1, Tw2 = x[1], x[2], x[3], x[4], x[5]
+    p, ξ, Tw1 = x[1], x[2], x[_iTw1(s)]
+    hs = _hs(s, x)
+    h_out = hs[end]
     xv = _valve_states(s, x)
     zp = _zone_properties(e, p, h_out, s.h_in)
     sp = s.speed(t)
     m_out = compressor_mass_flow(with_speed(s.compressor, sp), e.refrigerant, p, zp.Tout, zero(p), s.pc)
     Ts_in = s.Ts_in(t)
-    q = _zone_heat(e, zp, p, ξ, h_out, Tw1, Tw2, Ts_in, m_out)
+    q = _zone_heat(e, zp, p, ξ, hs, Tw1, _tws(s, x), Ts_in, m_out)
     f = _valve_flow(s.valve, s, p, zp.Te, xv)
     return (Te = zp.Te, Tout = zp.Tout, SH = zp.Tout - zp.Te, SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
-            Qb1 = q.Qb1, Qb2 = q.Qb2, Qr1 = q.Qr1, Qr2 = q.Qr2, Ts_m = q.Ts_m, Ts_out = q.Ts_out, Ts_in = Ts_in, speed = sp,
-            hv = zp.hv, x_out = one(zp.hv), f = f)
+            Qb1 = q.Qb1, Qb2 = sum(q.Qb2), Qr1 = q.Qr1, Qr2 = sum(q.Qr2), Ts_m = q.Ts_m, Ts_out = q.Ts_out, Ts_in = Ts_in, speed = sp,
+            hv = zp.hv, x_out = one(zp.hv), Qb_cells = q.Qb2, Qr_cells = q.Qr2, f = f)
 end
+
+_zeros(q, ::Val{N}) where {N} = ntuple(_ -> zero(q), Val(N))      # (a function: no closure over a reassigned variable)
 
 # flooded: one two-phase zone over the plate (brine inlet on it), wet suction (homogeneous density)
 function _loop_state_flooded(s::EvaporatorValveLoop, x, t)
     e, r = s.evaporator, s.evaporator.refrigerant
-    p, h_out, Tw1 = x[1], x[3], x[4]
+    p, h_out, Tw1 = x[1], x[_ih(s)], x[_iTw1(s)]
     xv = _valve_states(s, x)
     sat = saturated_props(r, p)
     Te, hl, hv = sat.Td, sat.hb, sat.hd
@@ -389,7 +447,7 @@ function _loop_state_flooded(s::EvaporatorValveLoop, x, t)
     f = _valve_flow(s.valve, s, p, Te, xv)
     return (Te = Te, Tout = Te, SH = zero(Te), SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = z1.Qb, Qb2 = zero(z1.Qb), Qr1 = z1.Qr, Qr2 = zero(z1.Qr), Ts_m = Ts_in, Ts_out = z1.Ts_out, Ts_in = Ts_in,
-            speed = sp, hv = hv, x_out = x_out, f = f)
+            speed = sp, hv = hv, x_out = x_out, Qb_cells = _zeros(z1.Qb, Val(ncells(e))), Qr_cells = _zeros(z1.Qr, Val(ncells(e))), f = f)
 end
 
 """
@@ -404,34 +462,73 @@ dynamics!(dx, x, s::EvaporatorValveLoop, t, mode::EvaporatorMode = TwoZone) =
 
 function _dynamics_two_zone!(dx, x, s::EvaporatorValveLoop, t)
     e = s.evaporator
-    p, ξ, h_out, Tw1, Tw2 = x[1], x[2], x[3], x[4], x[5]
-    xv = _valve_states(s, x)
-    ls = loop_state(s, x, t)
-    J = ForwardDiff.jacobian(z -> SVector(_conserved(e, z[1], z[2], z[3], s.h_in)), SVector(p, ξ, h_out))
-    A = vcat((J[1, :] + J[2, :])', (J[3, :] + J[4, :])', (J[4, :] - ls.hv * J[2, :] + p * J[5, :])')
-    b = SVector(ls.m_in - ls.m_out, ls.m_in * s.h_in - ls.m_out * h_out + ls.Qr1 + ls.Qr2,
-                -ls.m_out * (h_out - ls.hv) + ls.Qr2)
-    dr = A \ b
-    dx[1], dx[2], dx[3] = dr[1], dr[2], dr[3]
-    # walls: ξ dTw1/dt + (Tw1 − Tw12) dξ/dt = (Qb1 − Qr1)/Cw, Tw12 the mean (exchange as the boundary moves)
-    dξ = dr[2]
-    dx[4] = ((ls.Qb1 - ls.Qr1) / e.Cw - (Tw1 - Tw2) / 2 * dξ) / ξ
-    dx[5] = ((ls.Qb2 - ls.Qr2) / e.Cw - (Tw1 - Tw2) / 2 * dξ) / (1 - ξ)
+    N = ncells(e)
+    p, ξ, Tw1 = x[1], x[2], x[_iTw1(s)]
+    hs, tw = _hs(s, x), _tws(s, x)
+    ls = _loop_state_two_zone(s, x, t)
+    J = ForwardDiff.jacobian(z -> _conserved(e, z[1], z[2], ntuple(k -> z[2 + k], Val(N)), s.h_in), SVector(p, ξ, hs...))
+    # rows: total mass, total energy, energy of each superheat cell (interface flows eliminated)
+    A = MMatrix{N + 2, N + 2, eltype(J)}(undef)
+    b = MVector{N + 2, eltype(J)}(undef)
+    for j in 1:(N + 2)
+        A[1, j] = J[1, j]
+        A[2, j] = J[2, j]
+        for k in 1:N
+            A[1, j] += J[2 + k, j]
+            A[2, j] += J[2 + N + k, j]
+        end
+    end
+    b[1] = ls.m_in - ls.m_out
+    b[2] = ls.m_in * s.h_in - ls.m_out * hs[N] + ls.Qr1 + ls.Qr2
+    for k in 1:N
+        hp = _h_prev(hs, ls.hv, k)
+        for j in 1:(N + 2)
+            down = zero(eltype(J))
+            for i in (k + 1):N
+                down += J[2 + i, j]
+            end
+            A[2 + k, j] = J[2 + N + k, j] + p * J[2N + 3, j] - hp * J[2 + k, j] - (hp - hs[k]) * down
+        end
+        b[2 + k] = ls.m_out * (hp - hs[k]) + ls.Qr_cells[k]
+    end
+    dr = SMatrix(A) \ SVector(b)
+    for i in 1:(N + 2)
+        dx[i] = dr[i]
+    end
+    # walls: each cell's wall energy, with the wall exchanged at the moving boundaries at the mean of the
+    # adjacent temperatures (boundary j moves at (1 − j/N) dξ/dt; the outlet end fixed)
+    dξ, Cw, iw = dr[2], e.Cw, _iTw1(s)
+    Tb0 = (Tw1 + tw[1]) / 2
+    dx[iw] = ((ls.Qb1 - ls.Qr1) / Cw + dξ * (Tb0 - Tw1)) / ξ
+    for k in 1:N
+        Tl = k == 1 ? Tb0 : (tw[k - 1] + tw[k]) / 2
+        Tr = k == N ? tw[k] : (tw[k] + tw[k + 1]) / 2
+        vl, vr = (1 - (k - 1) / N) * dξ, (1 - k / N) * dξ
+        dx[iw + k] = ((ls.Qb_cells[k] - ls.Qr_cells[k]) / Cw - vl * (Tl - tw[k]) + vr * (Tr - tw[k])) / ((1 - ξ) / N)
+    end
     _delay_rates!(dx, s, x, ls.Tout)
-    _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, xv)
+    _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, _valve_states(s, x))
     return nothing
 end
 
-# flooded: mass and energy of the one zone for (p, h_out); ξ ≡ 1, Tw2 follows Tw1 (pseudo-states)
+# flooded: mass and energy of the one zone for (p, h_out); ξ ≡ 1, the superheat cells' enthalpies and
+# walls follow h_out and Tw1 (pseudo-states)
 function _dynamics_flooded!(dx, x, s::EvaporatorValveLoop, t)
     e = s.evaporator
-    p, h_out = x[1], x[3]
+    N = ncells(e)
+    p, h_out = x[1], x[_ih(s)]
     ls = _loop_state_flooded(s, x, t)
     J = ForwardDiff.jacobian(z -> SVector(_conserved_flooded(e, z[1], z[2], s.h_in)), SVector(p, h_out))
     dr = J \ SVector(ls.m_in - ls.m_out, ls.m_in * s.h_in - ls.m_out * h_out + ls.Qr1)
-    dx[1], dx[2], dx[3] = dr[1], zero(dr[1]), dr[2]
-    dx[4] = (ls.Qb1 - ls.Qr1) / e.Cw
-    dx[5] = dx[4]
+    dx[1], dx[2] = dr[1], zero(dr[1])
+    for k in 1:N                                  # cell enthalpies follow the outlet (pseudo-states)
+        dx[2 + k] = dr[2]
+    end
+    iw = _iTw1(s)
+    dx[iw] = (ls.Qb1 - ls.Qr1) / e.Cw
+    for k in 1:N                                  # superheat walls follow Tw1 (pseudo-states)
+        dx[iw + k] = dx[iw]
+    end
     _delay_rates!(dx, s, x, ls.Tout)
     _valve_rates!(view(dx, _iv(s):length(x)), s.valve, _sensed(s, x, ls.Tout), ls.f, _valve_states(s, x))
     return nothing
@@ -447,25 +544,37 @@ function switch_condition(s::EvaporatorValveLoop, x, mode::EvaporatorMode, δ)
     mode === TwoZone && return x[2] - (1 - δ)
     r = s.evaporator.refrigerant
     hv = h_dew(r, x[1])
-    return (x[3] - hv) / (hv - h_bubble(r, x[1]))
+    return (x[_ih(s)] - hv) / (hv - h_bubble(r, x[1]))
 end
 
 """
     switch_mode!(x, s::EvaporatorValveLoop, mode, δ) -> new mode
 
-Map the state `x` (in place) at a switch from `mode`: to `Flooded`, `ξ = 1`, outlet at the dew
-point, one wall at the area-weighted mean temperature (wall energy conserved); to `TwoZone`, a
-superheat zone of length `2δ` at the dew point, its wall at `Tw1`.
+Map the state `x` (in place) at a switch from `mode`: to `Flooded`, `ξ = 1`, outlet (and the
+superheat cells) at the dew point, one wall at the area-weighted mean temperature (wall energy
+conserved); to `TwoZone`, a superheat zone of length `2δ` at the dew point, its walls at `Tw1`.
 """
 function switch_mode!(x, s::EvaporatorValveLoop, mode::EvaporatorMode, δ)
+    N = ncells(s.evaporator)
     hv = h_dew(s.evaporator.refrigerant, x[1])
+    iw = _iTw1(s)
     if mode === TwoZone
-        x[4] = x[2] * x[4] + (1 - x[2]) * x[5]
-        x[2], x[3], x[5] = one(x[2]), hv, x[4]
-        return Flooded
+        Tw = x[2] * x[iw]
+        for k in 1:N
+            Tw += (1 - x[2]) / N * x[iw + k]
+        end
+        x[2] = one(x[2])
+        mode_new = Flooded
+    else
+        Tw = x[iw]
+        x[2] = 1 - 2δ
+        mode_new = TwoZone
     end
-    x[2], x[3], x[5] = 1 - 2δ, hv, x[4]
-    return TwoZone
+    x[iw] = Tw
+    for k in 1:N
+        x[2 + k], x[iw + k] = hv, Tw
+    end
+    return mode_new
 end
 
 """
@@ -500,19 +609,25 @@ dynamics!(dx, x, w::SwitchedLoop, t) = dynamics!(dx, x, w.loop, t, w.mode[])
     steady_residual!(r, x, s::EvaporatorValveLoop, t = 0.0)
 
 Steady-state equations of the loop at the inputs of time `t`, scaled: mass balance (by the
-compressor flow), refrigerant energy of the whole evaporator and of the superheat zone (by
-`ṁ Δh_lv`), wall balances (by the same), the valve states at rest. Zero where `dynamics!` is zero.
+compressor flow), refrigerant energy of the whole evaporator and of each superheat cell (by
+`ṁ Δh_lv`), wall balances (by the same), the delay and valve states at rest. Zero where `dynamics!` is zero.
 """
 function steady_residual!(r, x, s::EvaporatorValveLoop, t = 0.0)
-    p, ξ, h_out, Tw1, Tw2 = x[1], x[2], x[3], x[4], x[5]
-    ls = loop_state(s, x, t)
+    N = ncells(s.evaporator)
+    hs = _hs(s, x)
+    ls = _loop_state_two_zone(s, x, t)
     Qs = ls.m_out * (ls.hv - s.h_in)
     r[1] = (ls.m_in - ls.m_out) / ls.m_out
-    r[2] = (ls.m_in * s.h_in - ls.m_out * h_out + ls.Qr1 + ls.Qr2) / Qs
-    r[3] = (-ls.m_out * (h_out - ls.hv) + ls.Qr2) / Qs
-    r[4] = (ls.Qb1 - ls.Qr1) / Qs
-    r[5] = (ls.Qb2 - ls.Qr2) / Qs
-    for i in 6:(_iv(s) - 1)                                      # delay chain at the outlet temperature
+    r[2] = (ls.m_in * s.h_in - ls.m_out * hs[N] + ls.Qr1 + ls.Qr2) / Qs
+    for k in 1:N
+        r[2 + k] = (ls.m_out * (_h_prev(hs, ls.hv, k) - hs[k]) + ls.Qr_cells[k]) / Qs
+    end
+    iw = _iTw1(s)
+    r[iw] = (ls.Qb1 - ls.Qr1) / Qs
+    for k in 1:N
+        r[iw + k] = (ls.Qb_cells[k] - ls.Qr_cells[k]) / Qs
+    end
+    for i in _id(s):(_iv(s) - 1)                                 # delay chain at the outlet temperature
         r[i] = ls.Tout - x[i]
     end
     _valve_rest!(view(r, _iv(s):length(x)), s.valve, ls, _valve_states(s, x))

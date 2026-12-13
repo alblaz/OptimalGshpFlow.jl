@@ -71,7 +71,7 @@ export data_dir, has_data, load_data, data_names
 # from "charge.jl"
 export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, FallingFilm, BhagwatGhajar, void_fraction, twophase_density, channel_volume
 export plate_flow, line_flow, port_flow, corrugation_froude
-export DynamicEvaporator, plate_heat_capacity, BulbTXV, PIValve, SensorDelay, EvaporatorValveLoop, dynamic_state_names, dynamics!, steady_residual!, loop_state, simulate,
+export DynamicEvaporator, ncells, plate_heat_capacity, BulbTXV, PIValve, SensorDelay, EvaporatorValveLoop, dynamic_state_names, dynamics!, steady_residual!, loop_state, simulate,
        EvaporatorMode, TwoZone, Flooded, switch_condition, switch_mode!, SwitchedLoop, mode_at
 export PlatePorts, RefrigerantLine, Piping, OilCharge, CompressorCharge, refrigerant_charge, charge_limits, min_room_area
 export ChargeModel, ChargeBalance, held_charge, with_charge, ntu_counterflow
