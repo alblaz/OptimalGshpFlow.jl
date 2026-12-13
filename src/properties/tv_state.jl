@@ -90,7 +90,9 @@ points with glide) are not covered (see the roadmap, glide branch).
 """
 function saturation_T(r::ClapeyronRefrigerant, T)
     ispure(r) || throw(ArgumentError("saturation_T is implemented for pure fluids only"))
-    return r.superancillary ? _saturation_superanc(r.eos.pures[1], T) : _saturation_solve(r.eos.pures[1], T)
+    p, vl, vv = r.superancillary ? _saturation_superanc(r.eos.pures[1], T) : _saturation_solve(r.eos.pures[1], T)
+    F = typeof(float(T))                 # Clapeyron may return Float64 NaN for a Dual T: concrete for callers
+    return convert(F, p), convert(F, vl), convert(F, vv)
 end
 
 "Saturation pressure [Pa] of a pure fluid at temperature `T` [K]; see [`saturation_T`](@ref)."

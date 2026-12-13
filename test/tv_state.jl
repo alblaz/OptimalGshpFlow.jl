@@ -79,6 +79,10 @@ end
     sat = OG.saturated_props(r, pc)
     ref = (T_dew(r, pc), T_bubble(r, pc), h_dew(r, pc), h_bubble(r, pc), ρ_dew(r, pc), ρ_bubble(r, pc), cp_bubble(r, pc))
     @test all(isapprox.(values(sat), ref; rtol = 1e-12))
+    # concrete for a Dual pressure (Clapeyron returns Union{Float64, Dual} volumes: Float64 NaN branch)
+    pd = ForwardDiff.Dual{TT{Float64}}(pc, 1.0)
+    @test (@inferred OG.saturated_props(r, pd)) isa NamedTuple
+    @test (@inferred ρ_bubble(r, pd)) isa ForwardDiff.Dual
     # vapour properties from one volume solve
     @test all(isapprox.(OG.vapour_props_pT(r, pc, 340.0), (ρ_pT(r, pc, 340.0; phase = :vapor), μ_pT(r, pc, 340.0; phase = :vapor),
                                                          λ_pT(r, pc, 340.0; phase = :vapor), cp_pT(r, pc, 340.0; phase = :vapor)); rtol = 1e-10))
