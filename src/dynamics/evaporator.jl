@@ -219,24 +219,33 @@ function _sensor_tc(l::SuctionLine, s, x, t)
 end
 
 """
-    MSSLine(; θmin, θmax, Qmin, Qmax)
+    MSSLine(; θmin, θmax, Qmin, Qmax, Te_ref = 273.15, dθdTe = 0.0)
 
-Minimum stable superheat (MSS) of an evaporator as a function of its load: `θmin` [K] up to
-`Qmin` [W], `θmax` above `Qmax`, linear between (the piecewise MSS line of Chen et al. 2008;
-Huelle's MSS line). An *input* to calibrate on measurements: the mechanism behind the MSS is not
-settled (dryout / mist at the outlet, loss of nucleate boiling; `docs/dev/hunting-literature.md`).
+Minimum stable superheat (MSS) of an evaporator as a function of its load and evaporating
+temperature: `θmin` [K] up to `Qmin` [W], `θmax` above `Qmax`, linear between (the piecewise MSS
+line of Chen et al. 2008; Huelle's MSS line), plus `dθdTe` [K/K] per kelvin of evaporating
+temperature below `Te_ref` [K]. The measured MSS lines were taken at fixed evaporating and
+condensing temperatures (Huang et al. 2019), so the Te dependence is not covered by them; the
+suggested mechanisms (onset of nucleate boiling, friction, low refrigerant velocity) and practice
+(hunting at low evaporating temperature) point to an MSS rising as Te falls. An *input* to
+calibrate on measurements: the mechanism is not settled (`docs/dev/hunting-literature.md`).
 """
 struct MSSLine{T <: Real}
     θmin::T
     θmax::T
     Qmin::T
     Qmax::T
+    Te_ref::T
+    dθdTe::T
 end
-MSSLine(; θmin, θmax, Qmin, Qmax) = MSSLine(promote(float.((θmin, θmax, Qmin, Qmax))...)...)
-"Minimum stable superheat [K] of the [`MSSLine`](@ref) `l` at the load `Q` [W]."
-minimum_stable_superheat(l::MSSLine, Q) =
-    Q <= l.Qmin ? oftype(float(Q), l.θmin) : Q >= l.Qmax ? oftype(float(Q), l.θmax) :
-    l.θmin + (l.θmax - l.θmin) * (Q - l.Qmin) / (l.Qmax - l.Qmin)
+MSSLine(; θmin, θmax, Qmin, Qmax, Te_ref = 273.15, dθdTe = 0.0) =
+    MSSLine(promote(float.((θmin, θmax, Qmin, Qmax, Te_ref, dθdTe))...)...)
+"Minimum stable superheat [K] of the [`MSSLine`](@ref) `l` at the load `Q` [W] and evaporating temperature `Te` [K]."
+function minimum_stable_superheat(l::MSSLine, Q, Te = l.Te_ref)
+    θ = Q <= l.Qmin ? oftype(float(Q), l.θmin) : Q >= l.Qmax ? oftype(float(Q), l.θmax) :
+        l.θmin + (l.θmax - l.θmin) * (Q - l.Qmin) / (l.Qmax - l.Qmin)
+    return θ + l.dθdTe * max(l.Te_ref - Te, zero(Te))
+end
 
 """
     MistOutlet(line::MSSLine; k = 2.0)
@@ -259,9 +268,9 @@ struct MistOutlet{L <: MSSLine, T <: Real} <: OutletSensing
     k::T
 end
 MistOutlet(line::MSSLine; k = 2.0) = MistOutlet(line, oftype(line.θmin, k))
-_sensed_superheat(::NoMist, SH, Q) = SH
-function _sensed_superheat(m::MistOutlet, SH, Q)
-    θ = minimum_stable_superheat(m.line, Q)
+_sensed_superheat(::NoMist, SH, Q, Te) = SH
+function _sensed_superheat(m::MistOutlet, SH, Q, Te)
+    θ = minimum_stable_superheat(m.line, Q, Te)
     SH >= θ && return SH
     return _smoothplus(SH - m.k * (θ - SH), oftype(SH, 0.05))       # ≥ 0, smooth (Newton from low superheat)
 end
@@ -576,7 +585,7 @@ function _loop_state_two_zone(s::EvaporatorValveLoop, x, t)
     Ts_in = s.Ts_in(t)
     q = _zone_heat(e, zp, p, ξ, hs, Tw1, _tws(s, x), Ts_in, m_out)
     f = _valve_flow(s.valve, s, p, zp.Te, xv)
-    Tsens = zp.Te + _sensed_superheat(s.outlet, zp.Tout - zp.Te, q.Qr1 + sum(q.Qr2))
+    Tsens = zp.Te + _sensed_superheat(s.outlet, zp.Tout - zp.Te, q.Qr1 + sum(q.Qr2), zp.Te)
     return (Te = zp.Te, Tout = zp.Tout, Tsens = Tsens, SH = zp.Tout - zp.Te, SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = q.Qb1, Qb2 = sum(q.Qb2), Qr1 = q.Qr1, Qr2 = sum(q.Qr2), Ts_m = q.Ts_m, Ts_out = q.Ts_out, Ts_in = Ts_in, speed = sp,
             hv = zp.hv, x_out = one(zp.hv), Qb_cells = q.Qb2, Qr_cells = q.Qr2, f = f)

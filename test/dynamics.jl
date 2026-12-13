@@ -128,14 +128,16 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     ml = MSSLine(θmin = 3.0, θmax = 6.0, Qmin = 2000.0, Qmax = 5000.0)
     @test minimum_stable_superheat(ml, 1000.0) == 3.0 && minimum_stable_superheat(ml, 9000.0) == 6.0
     @test minimum_stable_superheat(ml, 3500.0) ≈ 4.5
+    mlT = MSSLine(θmin = 3.0, θmax = 6.0, Qmin = 2000.0, Qmax = 5000.0, Te_ref = 268.15, dθdTe = 0.25)
+    @test minimum_stable_superheat(mlT, 3500.0, 270.0) ≈ 4.5 && minimum_stable_superheat(mlT, 3500.0, 260.15) ≈ 6.5
     mo = MistOutlet(ml; k = 2.0)
-    @test OG._sensed_superheat(mo, 7.0, 3500.0) == 7.0
-    @test isapprox(OG._sensed_superheat(mo, 4.0, 3500.0), 4.0 - 2 * 0.5; atol = 1e-3)
+    @test OG._sensed_superheat(mo, 7.0, 3500.0, 273.15) == 7.0
+    @test isapprox(OG._sensed_superheat(mo, 4.0, 3500.0, 273.15), 4.0 - 2 * 0.5; atol = 1e-3)
     Lm = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txv, pc = pc, h_in = h_in, Ts_in = t -> Ts0,
                              speed = t -> 1.0, outlet = MistOutlet(MSSLine(θmin = 9.0, θmax = 9.0, Qmin = 1.0, Qmax = 2.0)))
     lm = loop_state(Lm, xs, 0.0)
     @test lm.SH < 9 && lm.Tsens < lm.Tout && lm.Tout == ls.Tout
-    @test lm.Tsens - lm.Te ≈ OG._sensed_superheat(Lm.outlet, lm.SH, lm.Qr1 + lm.Qr2)
+    @test lm.Tsens - lm.Te ≈ OG._sensed_superheat(Lm.outlet, lm.SH, lm.Qr1 + lm.Qr2, lm.Te)
     # valve friction: a stem state, the friction band from the saturation slope, a dead zone
     txf = BulbTXV(txv.model; τ = 30.0, friction = ValveFriction(1e4))
     Lf2 = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = txf, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)

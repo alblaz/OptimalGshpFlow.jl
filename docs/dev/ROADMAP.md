@@ -2479,3 +2479,25 @@ Next: hunting map over the operating envelope (brine temperature × compressor s
 and settings), classification by simulation (amplitude of the last half), MSS margin and linear
 margin as cheap indicators; stick-slip (static > kinetic friction) if the play operator proves too
 mild.
+
+### Low-load hunting with a TXV: first-principles check (2026-12-13)
+User's experience: a lab rig with a TXV and an electric heater on the brine setting the load;
+hunting below nominal capacity, i.e. at low evaporating temperature (fixed compressor). Literature
+in line: Mithraratne & Wijeysundera 2002 (water-heated, TEV: amplitude grows with decreasing load);
+Danfoss (TXV unstable below ≈ 70 % of capacity); Elliott & Rasmussen 2010 (measured flow-to-
+superheat gain ≈ 5× higher at low flow). Checks in the model (default machine, speed 1, brine flow
+0.6 × design, suction line, TXV ×1, bulb τ 20 s):
+- Loop gain: evaporator gain dSH/dṁ 5.7 → 7.2 K/(g/s) (ṁ 18.8 → 11.6 g/s, brine +3.7 → −12.3 °C;
+  ∝ ṁ^−0.5, much weaker than Elliott's measurement); the TXV gain falls 5.0 → 3.85 g/s/K with the
+  bulb slope dp_sat/dT: the product stays ≈ 28. Linear margin −0.082 → −0.069 s⁻¹, period 48 →
+  102 s. The "valve oversized at part load" argument does not hold at the linear level for a TXV.
+- Friction: a friction force is a constant band in flow units (ΔT ∝ 1/(dp/dT), valve gain ∝ dp/dT)
+  while the flow falls: relative hysteresis ∝ 1/ṁ. Threshold for hunting after a −2 K brine step
+  (play operator): Δp between 40 and 80 kPa at brine +3.7 °C, between 20 and 40 kPa at −14.3 °C;
+  at the onset the band is ≈ 80–160 % of the flow in both. Mithraratne's measured TEV loop is
+  ≈ 0.4 bar wide (their Fig. 9, read roughly), i.e. ±20 kPa: near the low-load threshold.
+  Supports friction-relative-to-flow as a first-principles low-load mechanism; amplitudes with a
+  play operator are small (0.2–0.6 K) — stick-slip (static > kinetic friction, Mithraratne's
+  "snap") is the next refinement.
+- The PI + MSS(Q, Te) map only reproduces its input (hunting where SH < MSS): an MSS dependence on
+  Te is a calibration, not an explanation.
