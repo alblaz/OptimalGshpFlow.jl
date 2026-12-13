@@ -520,10 +520,11 @@ Time derivatives of the states of the loop (see [`EvaporatorValveLoop`](@ref)) i
 of the conserved quantities), the walls, the valve.
 """
 function dynamics!(dx, x, s::EvaporatorValveLoop, t, mode::EvaporatorMode = TwoZone)
-    # a non-finite state (solver stages: after a switch the integrator re-evaluates the previous
-    # step in the new configuration, e.g. two zones at ξ = 1) gives NaN, which the solver rejects,
-    # rather than an exception from the property functions
-    if !all(isfinite, x)
+    # a state outside the physical domain (solver stages: non-finite after a switch, when the
+    # integrator re-evaluates the previous step in the new configuration, e.g. two zones at ξ = 1;
+    # a negative pressure or two-phase length in a large trial step) gives NaN, which the solver
+    # rejects, rather than an exception from the property functions
+    if !all(isfinite, x) || x[1] <= 0 || (mode === TwoZone && x[2] <= 0)
         fill!(dx, NaN)
         return nothing
     end
