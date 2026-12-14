@@ -153,6 +153,25 @@ low flow, low Te). The literature has both load trends:
 A complete MSS line may need both: the loop-gain branch (predicted from first principles here) and
 the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `MistOutlet`).
 
+## Dryout in plate evaporators: literature and a first check (2026-12-14)
+- No dryout-quality correlation for plate heat exchangers could be read (Claesson 2005, cited in the
+  ASHRAE RP-1352 review as x_dryout(Bo, NTU_sp), not accessible; publisher pages blocked). Plate
+  data are mixed: some show the coefficient still rising above x ≈ 0.7, an IR study of R32/R410A in
+  a BPHE (Appl. Therm. Eng. 2022, abstract only) a peak at x ≈ 0.45–0.6 and a rapid drop, with the
+  dryout zone depending on mass flux and outlet superheat. A three-zone (two-phase, liquid
+  deficient, superheat) brazed evaporator model found the mean coefficient sensitive to the dryout
+  quality but the total duty not.
+- Kim & Mudawar 2013 (IJHMT 64, 1226–1238; 997 points, 26 sources, MAE 12.5 %):
+  x_di = 1.4 We_fo^0.03 P_R^0.08 − 15.0 (Bo P_H/P_F)^0.15 Ca^0.35 (ρ_g/ρ_f)^0.06,
+  We_fo = G² D_h/(ρ_f σ), Ca = μ_f G/(ρ_f σ), Bo = q''_H/(G h_fg), P_R = p/p_crit;
+  range D_h 0.51–6 mm, G 29–2303 kg/m²s, Bo (0.31–44.3)·10⁻⁴, P_R 0.005–0.78.
+- Our plate evaporator (D_h = 2b/ϕ = 3.2 mm, PI 3.5 K, brine B−5…B10 × speed 1.0/0.75/0.5):
+  G = 4.5–13 kg/m²s (**below the range**: plate evaporators run at low channel mass flux),
+  q'' = 4.5–12 kW/m², Bo ≈ (23–27)·10⁻⁴, x_di = 0.80–0.84: nearly constant, since q'' and G scale
+  together with the load; slightly lower at full speed and cold brine. Extrapolated: to be used as
+  a parameter with a sensitivity range, not as a prediction.
+- Gruhle & Isermann 1985 used a Chawla α(x) with the drop between x ≈ 0.8 and 1 (tube).
+
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
   stable. The missing ingredients are nonlinear: **valve hysteresis/friction** (TXV: bulb–diaphragm–
