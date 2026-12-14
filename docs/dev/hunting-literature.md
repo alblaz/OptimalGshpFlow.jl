@@ -80,6 +80,18 @@ the user added to `assets/docs/` (gitignored).
   oscillation (period 8–21 min, shorter at higher compressor speed, ±0.5 K Te) arises where the
   flow pattern after the EEV alternates (separated / bubbly), an abrupt change of the valve's
   discharge coefficient: a closed-cycle mechanism (D2).
+- **Gruhle & Isermann 1985** (ACC; air coil, R12-era tube evaporator 19.3 m, n lumped sections
+  with an x-dependent wall-to-fluid coefficient from Chawla: rising to ≈ 9 kW/m²K near x ≈ 0.8,
+  falling to the vapour value at x = 1): (a) with constant inputs the dryout point fluctuates
+  (14.0–15.2 m, ≈ 5 Hz, simulated) — the steep drop of α at dryout acts "almost as a switch":
+  a first-principles origin of Huelle's outlet fluctuations (the frequency may depend on the
+  section discretisation; not validated against measurements in the paper); (b) the superheat
+  response to the valve is nonlinear and asymmetric (±0.2 of 20 turns); air-side disturbances
+  are slow (wall capacity), compressor speed fast; (c) TXV hunting explained as **too high
+  proportional gain** (fixed by M_max and the opening superheat at valve selection): simulated
+  period ≈ 12 s, liquid leaving the evaporator; measured ≈ 25 s, 2–5 K; static superheat 5 and
+  7 K flood, 9 K does not (−3.5 % capacity); (d) a PI valve with lower gain (setpoint 7 K, gain
+  doubled when closing below 4 K) is stable and gives +2…8 % evaporator capacity.
 - **Will et al. 2025** (R290 air-to-water heat pump, 8 kW, EEV): measured MSS 8–14 K over compressor
   speed and condensing pressure (highest at high speed); MSS-based feed-forward + PI beats PI
   (IAE −31 %, COP up to +8 %).
