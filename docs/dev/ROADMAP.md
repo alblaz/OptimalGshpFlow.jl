@@ -2612,3 +2612,26 @@ Results at B−5, 50 % speed, PI Kp 0.1 (the moving-boundary MSS: 2.5 K):
   jumps from two-phase to vapour density inside the cell): the upwind-enthalpy formulation is
   ill-posed there. Open: a formulation with cell-mean states (or a smoothed inventory at the dew
   point) before the dryout-front question can be answered with this model.
+
+### Void-model sensitivity of the MSS map (2026-12-14)
+`pi_setting(r; void)`; moving-boundary map, PI Kp 0.1. Two-phase zone at the reference point (PI
+3.5 K, brine −2.3 °C, ξ 0.893): mean void / mean density / two-phase charge — Homogeneous 0.990 /
+13 kg/m³ / 5.6 g; Zivi 0.962 / 28 kg/m³ / 12.1 g; Rouhani–Axelsson 0.890 / 66 kg/m³ / 28.4 g;
+Bhagwat–Ghajar 0.891 / 66 kg/m³ / 28.4 g. Minimum stable setting [K] ("–": < 0.5 K):
+
+| void model | speed 1.0 (B−5…B10) | speed 0.75 | speed 0.5 |
+|---|---|---|---|
+| Homogeneous | – – – – | – – – – | – – – – |
+| Zivi | – – – – | – – – – | 1.0 1.0 1.0 – |
+| Rouhani–Axelsson | 1.5 – – – | 2.0 2.0 2.0 1.5 | 2.5 2.5 2.5 2.5 |
+| Bhagwat–Ghajar | 1.5 – – – | 2.5 2.0 2.0 1.5 | 2.5 2.5 2.5 2.5 |
+
+The MSS rises monotonically with the liquid hold-up of the two-phase zone (5.6 → 12 → 28 g):
+the inventory is a storage between the valve flow and the dew-point position (a change of the inlet
+flow first fills or drains the liquid before the boundary moves), a lag in the loop that a PI
+controller tuned on the gain alone does not see. Rouhani–Axelsson and Bhagwat–Ghajar (both slip
+models in common use) give the same hold-up here and the same map; the drift-flux/slip models are
+the physically appropriate class, so the prediction is robust within it, but a measured evaporator
+charge (or a plate-specific void correlation) is the calibration point that matters most for the
+absolute MSS. Next: the hold-up as the named uncertainty of the map; the finite-volume dryout fix only
+if the outlet branch is needed.
