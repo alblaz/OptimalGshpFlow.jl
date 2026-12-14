@@ -171,6 +171,29 @@ the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `Mi
   together with the load; slightly lower at full speed and cold brine. Extrapolated: to be used as
   a parameter with a sensitivity range, not as a prediction.
 - Gruhle & Isermann 1985 used a Chawla α(x) with the drop between x ≈ 0.8 and 1 (tube).
+- **Claesson 2005** (KTH PhD thesis, CBE with R134a/R22, domestic heat pump rig; full text read):
+  the TLC-measured "superheat" area was larger than single-phase correlations require; after
+  ruling out other causes he attributes it to dryout + mist flow (single-phase gas coefficient
+  assumed in the mist zone), and correlates the estimated dryout quality (local, eq. 222):
+  x_dryout = 1.00 − 313.8 (Bo X_LM) + 118554 (Bo X_LM)², X_LM² = (Δp/L)_l/(Δp/L)_g;
+  range q'' 5.5–15 kW/m², ΔT_sup 0.5–10 K, G 8.0–23.6 kg/m²s, Bo 0.005–0.025, X_LM 6.7e-4–0.047,
+  one-side heated channel. Dryout occurs earlier with higher mass and heat flux. Caveats in the
+  thesis itself: "no hard evidence that mist flow does occur"; swirl flow may re-wet the walls
+  (Pelletier 2002 saw a distinct wet → dry transition without droplets); the change of view came
+  late in the project. The quadratic has its minimum x = 0.79 at Bo X = 1.3e-3.
+- Our R290 evaporator: G 4.5–13 kg/m²s (in range), Bo = (2.1–2.7)·10⁻³ (**below**: the latent
+  heat of R290 is ≈ 2 × that of R134a). With X_LM ≈ X_tt (manufacturer friction law unknown),
+  eq. 222 gives x_dryout ≈ 1 (no mist zone) at our Bo; 0.999 at Bo 0.01, 0.79 at 0.025.
+  Kim & Mudawar (tubes, G outside range) gives 0.80–0.84: the two disagree.
+- First-principles remark: in a DX evaporator the mean boiling number of the two-phase zone is
+  Bo = q''/(G h_fg) ≈ (1 − x_in) A_flow/(ξ A_heat): set by geometry and inlet quality, nearly
+  independent of the load (0.0021–0.0027 over all map points). A load dependence of dryout must
+  come from the local heat flux near the outlet end (warm brine side in counter flow), not from
+  the mean.
+- Wu & Webb 2002 (brazed aluminium plate-fin evaporator, three zones: two-phase, liquid deficient,
+  superheat; x_d = 0.7–0.9 after Pierre and Sthapak): the mean coefficient is sensitive to x_d,
+  the duty is not. Will et al. 2023 (R290 BPHE, IR method): no separate low-α zones visible
+  (condenser mode); a method paper, no evaporator dryout result.
 
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
