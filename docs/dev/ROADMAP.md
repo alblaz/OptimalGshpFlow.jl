@@ -2453,3 +2453,114 @@ less damped loops; hunting needs a dead time of 10–20 s or a mechanism not mod
 stable superheat (gain rising sharply at low superheat, droplets at the outlet), the two-phase zone
 (one lumped wall), the closed cycle (condensing pressure, D2). Tests: suction-line rates against the
 hand formula, at rest, time constant (38 tests, 25 s).
+
+## `feature/hunting-indicators` (2026-12-13, in progress)
+Robust approach after the literature check (`docs/dev/hunting-literature.md`): the MSS as an input,
+generic nonlinearities, no committed mechanism.
+- `MSSLine(; θmin, θmax, Qmin, Qmax)`, `minimum_stable_superheat` (Chen 2008 piecewise line, to
+  calibrate). `MistOutlet(line; k)`: below the MSS the temperature reaching the sensor path is not
+  in equilibrium, SH_s = SH − k (θ − SH) (smooth floor at 0): the valve-to-sensed gain × (1 + k)
+  below the line; energy unchanged. `Tsens` in `loop_state`; delay, suction line, bulb/sensor and
+  rest conditions use it.
+- `ValveFriction(Δp; τv, w)` on `BulbTXV(…; friction)`: stem state `SH_v` (play operator, smooth
+  dead zone), friction band ΔT = Δp / (dp_sat/dT) (Clausius–Clapeyron): 0.87 K at Te −10 °C and
+  1.05 K at −17 °C for 10 kPa; `friction_band`.
+Results (example machine, suction line):
+- PI (Kp 0.05, setpoint 3.5 K), MSS 3 K: stable. MSS 4.5 K: k = 2 hunting (SH 2.95–5.54 K, linear
+  mode +0.022 s⁻¹, period 21 s), k = 1 marginal (3.42–4.54 K), k ≤ 0.5 stable.
+- TXV with friction 10 kPa (band ≈ 0.9 K), τ 20 s, −2 K brine step: ×1 valve settles (also at
+  brine −10 °C); ×2 hunts (SH 1.2–7.8 K; 1.7–7.1 K at −10 °C); ×4 hunts with repeated floodback
+  (SH 0–8 K). Without friction ×4 settles. Small steps (0.3 K) inside the band: the stem sticks, no
+  hunting (a play operator without integrator).
+- Hysteresis is non-smooth: linearised eigenvalues do not see it (zero valve gain inside the band);
+  hunting from friction is found by simulation (or a describing function), not by `linear_eigs`.
+Tests: MSS line, sensed superheat law, loop with mist, friction band vs dp/dT, dead zone (54 tests).
+Next: hunting map over the operating envelope (brine temperature × compressor speed × valve size
+and settings), classification by simulation (amplitude of the last half), MSS margin and linear
+margin as cheap indicators; stick-slip (static > kinetic friction) if the play operator proves too
+mild.
+
+### Low-load hunting with a TXV: first-principles check (2026-12-13)
+User's experience: a lab rig with a TXV and an electric heater on the brine setting the load;
+hunting below nominal capacity, i.e. at low evaporating temperature (fixed compressor). Literature
+in line: Mithraratne & Wijeysundera 2002 (water-heated, TEV: amplitude grows with decreasing load);
+Danfoss (TXV unstable below ≈ 70 % of capacity); Elliott & Rasmussen 2010 (measured flow-to-
+superheat gain ≈ 5× higher at low flow). Checks in the model (default machine, speed 1, brine flow
+0.6 × design, suction line, TXV ×1, bulb τ 20 s):
+- Loop gain: evaporator gain dSH/dṁ 5.7 → 7.2 K/(g/s) (ṁ 18.8 → 11.6 g/s, brine +3.7 → −12.3 °C;
+  ∝ ṁ^−0.5, much weaker than Elliott's measurement); the TXV gain falls 5.0 → 3.85 g/s/K with the
+  bulb slope dp_sat/dT: the product stays ≈ 28. Linear margin −0.082 → −0.069 s⁻¹, period 48 →
+  102 s. The "valve oversized at part load" argument does not hold at the linear level for a TXV.
+- Friction: a friction force is a constant band in flow units (ΔT ∝ 1/(dp/dT), valve gain ∝ dp/dT)
+  while the flow falls: relative hysteresis ∝ 1/ṁ. Threshold for hunting after a −2 K brine step
+  (play operator): Δp between 40 and 80 kPa at brine +3.7 °C, between 20 and 40 kPa at −14.3 °C;
+  at the onset the band is ≈ 80–160 % of the flow in both. Mithraratne's measured TEV loop is
+  ≈ 0.4 bar wide (their Fig. 9, read roughly), i.e. ±20 kPa: near the low-load threshold.
+  Supports friction-relative-to-flow as a first-principles low-load mechanism; amplitudes with a
+  play operator are small (0.2–0.6 K) — stick-slip (static > kinetic friction, Mithraratne's
+  "snap") is the next refinement.
+- The PI + MSS(Q, Te) map only reproduces its input (hunting where SH < MSS): an MSS dependence on
+  Te is a calibration, not an explanation.
+
+### Stick-slip, plant gain, a first-principles MSS (2026-12-14)
+- `ValveFriction(Δp; Δps)`: static (breakaway) and kinetic friction, a sliding state σ: the stem
+  snaps by H_s − H_k at breakaway. Result: no stronger hunting — TXV ×1, kinetic 10–20 kPa, static
+  2–3 ×, brine +3.7 / −14.3 °C, −2 K step: all settle. A stuck valve lets the evaporator settle
+  and the snap stops inside the band; sustained stick-slip cycles need integral action (PI + sticky
+  valve), which a TXV has not. Friction hunts a TXV only where its loop gain is already high (×2).
+- Evaporator gain along a superheat sweep (fixed compressor speed, brine): dSH/dṁ rises ≈ 4× as
+  the superheat falls (brine −2.3 °C: 7.4 K/(g/s) at 2–3 K, 1.9 above 9 K): the short superheat
+  zone. Near low superheat the gain is ≈ 1.7× higher at cold brine (−14.3 °C: 11.3 at 1–2 K,
+  +3.7 °C: 6.7). (Elliott & Rasmussen's measured trend with flow is not comparable: their valve
+  sweep changed the flow 2.25×, ours ≈ 25 % at fixed compressor speed.)
+- First-principles MSS (no MSS input): PI (Kp 0.05, Ti 60 s, τs 10 s), suction line, linear
+  margin vs setpoint: the margin shrinks below ≈ 2.5 K, more at cold brine; unstable only at brine
+  −14.3 °C (Te −20.6 °C, 2.8 kW) for setpoints ≤ 1.5 K (warm brine stable down to 1 K). The trend
+  of practice (hunting at low evaporating temperature) from the plant gain alone; absolute values
+  low against measured MSS (3–14 K): the two-zone model has no mist / distributed dryout near zero
+  superheat, which would raise the outlet sensitivity further.
+
+### The standard map: predicted MSS lines (2026-12-14)
+`examples/hunting_map.jl`: `mss_map(r, ref, family)` — at brine inlet B−5/B0/B5/B10 × relative
+compressor speed 1.0/0.75/0.5 (condensing side at the reference point), the setting is lowered
+6 → 0.5 K in 0.5 K steps (Chen 2008 / Shang 2015 procedure); linear pre-screen (`linear_eigs`),
+then simulation (−0.5 K brine step, 2400 s) from the first linearly unstable setting down until the
+superheat leaves ±0.5 K (last 600 s). Families: `pi_setting(r; Kp, Ti, τs)` (EEV setpoint),
+`txv_setting(r; scale, τ, friction)` (TXV static superheat). No MSS input: suction line, `NoMist`.
+Minimum stable setting [K] (EEV, Ti 60 s, τs 10 s; "–": stable down to 0.5 K):
+
+| Kp | speed | B−5 | B0 | B5 | B10 |
+|---|---|---|---|---|---|
+| 0.05 | 1.0 | – | – | – | – |
+| 0.05 | 0.75 | 2.0 | 1.5 | – | – |
+| 0.05 | 0.5 | 2.5 | 2.5 | 2.0 | 2.0 |
+| 0.1 | 1.0 | 1.5 | – | – | – |
+| 0.1 | 0.75 | 2.5 | 2.0 | 2.0 | 1.5 |
+| 0.1 | 0.5 | 2.5 | 2.5 | 2.5 | 2.5 |
+| 0.15 | 1.0 | 1.5 | 1.5 | – | – |
+| 0.15 | 0.75 | 2.0 | 2.0 | 2.0 | 2.0 |
+| 0.15 | 0.5 | 2.5 | 2.5 | 2.5 | 2.5 |
+
+TXV (τ 20 s): ×1 stable down to static superheat 0.5 K everywhere (superheat 2.2 K at B−5, 50 %;
+margin shrinking toward low setting and low Te); ×2 hunts at B−5, 50 % speed below static 1.0 K
+(superheat 1.85 K, fluctuation 2.5 K p-p), stable elsewhere.
+- The linear pre-screen agrees with the simulation at all but two points (Kp 0.1 B0 and Kp 0.15
+  B5 at full speed: linearly unstable at 1.0 / 0.5 K but limit cycles within ±0.5 K): simulations
+  are needed only near the linear boundary.
+- **Trend:** the MSS rises at part load (lower speed) and at low brine / evaporating temperature,
+  and with the controller gain: the mechanism is the loop gain — the evaporator gain dSH/dṁ rises
+  at low superheat, low flow and low Te, the valve gain per unit opening is fixed (EEV) or falls
+  less than the plant gain rises. Agrees with Mithraratne 2002 (TEV hunting grows with decreasing
+  load and static superheat), the Danfoss turndown rule (TXV unstable below ≈ 70 % capacity) and
+  the user's rig (TXV, hunting below nominal capacity at low Te).
+- **Opposite to the measured MSS lines** of Chen 2008 (MSS rising with load, 3.2 → 6.5 K),
+  Shang 2015 (lower at part load) and Will 2025 (8–14 K, highest at high speed): those are set by the outlet two-phase fluctuations near
+  zero superheat (mist, dryout front), which grow with heat flux, and are absent from a two-zone
+  model. Two mechanisms with opposite load dependence; the model predicts the loop-gain one, the
+  outlet one needs a mist/dryout outlet model or a measured MSS line (`MistOutlet`, calibrated).
+  Absolute levels (0.5–2.5 K) are below the measured ones for the same reason.
+- Rig finding (TXV friction): the friction band is a pressure, constant in flow units, so it is a
+  larger fraction of the flow at low load (threshold for hunting ≈ halves from brine +3.7 to
+  −14.3 °C, see above); with linear margins also shrinking at low Te both point the same way.
+Next: open the PR; then the outlet mechanism (a distributed dryout / mist outlet, or a Huelle-type
+fluctuation input scaled with heat flux) so that both branches of the MSS line are predicted.
