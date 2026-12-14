@@ -127,6 +127,20 @@ The user recalls a professor unconvinced by Shang's assumption. Checked against 
   low-superheat nonlinearity at the outlet (HTC or signal), whose form can be compared between (a)
   and (b).
 
+## Load dependence of the MSS: two mechanisms (2026-12-14)
+The predicted MSS lines of the model (ROADMAP, "The standard map") rise at part load and at low
+evaporating temperature: the loop-gain mechanism (evaporator gain dSH/dṁ high at low superheat,
+low flow, low Te). The literature has both load trends:
+- **rising at low load:** Mithraratne & Wijeysundera 2002 (TEV hunting amplitude grows with
+  decreasing load and static superheat), Danfoss (TXV turndown below ≈ 70 % unstable), the user's
+  rig;
+- **rising at high load:** Chen et al. 2008 (TEV 3.2 → 6.5 K, EEV 4.2 → 6.1 K with load),
+  Will et al. 2025 (highest MSS at high compressor speed), Shang et al. 2015 (lower MSS at part
+  load, via the unsettled ONB criterion), Huelle's original line: the outlet
+  two-phase fluctuations (mist, dryout front), stronger at high heat flux.
+A complete MSS line may need both: the loop-gain branch (predicted from first principles here) and
+the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `MistOutlet`).
+
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
   stable. The missing ingredients are nonlinear: **valve hysteresis/friction** (TXV: bulb–diaphragm–

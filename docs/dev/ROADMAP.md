@@ -2519,6 +2519,48 @@ superheat gain ≈ 5× higher at low flow). Checks in the model (default machine
   of practice (hunting at low evaporating temperature) from the plant gain alone; absolute values
   low against measured MSS (3–14 K): the two-zone model has no mist / distributed dryout near zero
   superheat, which would raise the outlet sensitivity further.
-Next: the standard map — the predicted MSS line (minimum stable setting vs capacity, Chen 2008 /
-Shang 2015 procedure with the ±0.5 K criterion, linear pre-screen + simulation) at standard brine
-inlet points and compressor speeds, for PI tunings and TXV static superheat.
+
+### The standard map: predicted MSS lines (2026-12-14)
+`examples/hunting_map.jl`: `mss_map(r, ref, family)` — at brine inlet B−5/B0/B5/B10 × relative
+compressor speed 1.0/0.75/0.5 (condensing side at the reference point), the setting is lowered
+6 → 0.5 K in 0.5 K steps (Chen 2008 / Shang 2015 procedure); linear pre-screen (`linear_eigs`),
+then simulation (−0.5 K brine step, 2400 s) from the first linearly unstable setting down until the
+superheat leaves ±0.5 K (last 600 s). Families: `pi_setting(r; Kp, Ti, τs)` (EEV setpoint),
+`txv_setting(r; scale, τ, friction)` (TXV static superheat). No MSS input: suction line, `NoMist`.
+Minimum stable setting [K] (EEV, Ti 60 s, τs 10 s; "–": stable down to 0.5 K):
+
+| Kp | speed | B−5 | B0 | B5 | B10 |
+|---|---|---|---|---|---|
+| 0.05 | 1.0 | – | – | – | – |
+| 0.05 | 0.75 | 2.0 | 1.5 | – | – |
+| 0.05 | 0.5 | 2.5 | 2.5 | 2.0 | 2.0 |
+| 0.1 | 1.0 | 1.5 | – | – | – |
+| 0.1 | 0.75 | 2.5 | 2.0 | 2.0 | 1.5 |
+| 0.1 | 0.5 | 2.5 | 2.5 | 2.5 | 2.5 |
+| 0.15 | 1.0 | 1.5 | 1.5 | – | – |
+| 0.15 | 0.75 | 2.0 | 2.0 | 2.0 | 2.0 |
+| 0.15 | 0.5 | 2.5 | 2.5 | 2.5 | 2.5 |
+
+TXV (τ 20 s): ×1 stable down to static superheat 0.5 K everywhere (superheat 2.2 K at B−5, 50 %;
+margin shrinking toward low setting and low Te); ×2 hunts at B−5, 50 % speed below static 1.0 K
+(superheat 1.85 K, fluctuation 2.5 K p-p), stable elsewhere.
+- The linear pre-screen agrees with the simulation at all but two points (Kp 0.1 B0 and Kp 0.15
+  B5 at full speed: linearly unstable at 1.0 / 0.5 K but limit cycles within ±0.5 K): simulations
+  are needed only near the linear boundary.
+- **Trend:** the MSS rises at part load (lower speed) and at low brine / evaporating temperature,
+  and with the controller gain: the mechanism is the loop gain — the evaporator gain dSH/dṁ rises
+  at low superheat, low flow and low Te, the valve gain per unit opening is fixed (EEV) or falls
+  less than the plant gain rises. Agrees with Mithraratne 2002 (TEV hunting grows with decreasing
+  load and static superheat), the Danfoss turndown rule (TXV unstable below ≈ 70 % capacity) and
+  the user's rig (TXV, hunting below nominal capacity at low Te).
+- **Opposite to the measured MSS lines** of Chen 2008 (MSS rising with load, 3.2 → 6.5 K),
+  Shang 2015 (lower at part load) and Will 2025 (8–14 K, highest at high speed): those are set by the outlet two-phase fluctuations near
+  zero superheat (mist, dryout front), which grow with heat flux, and are absent from a two-zone
+  model. Two mechanisms with opposite load dependence; the model predicts the loop-gain one, the
+  outlet one needs a mist/dryout outlet model or a measured MSS line (`MistOutlet`, calibrated).
+  Absolute levels (0.5–2.5 K) are below the measured ones for the same reason.
+- Rig finding (TXV friction): the friction band is a pressure, constant in flow units, so it is a
+  larger fraction of the flow at low load (threshold for hunting ≈ halves from brine +3.7 to
+  −14.3 °C, see above); with linear margins also shrinking at low Te both point the same way.
+Next: open the PR; then the outlet mechanism (a distributed dryout / mist outlet, or a Huelle-type
+fluctuation input scaled with heat flux) so that both branches of the MSS line are predicted.
