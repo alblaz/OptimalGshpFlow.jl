@@ -52,10 +52,10 @@ eev(r; SH_set = 3.5, kw...) = PIValve(ElectronicValve(r, DESIGN.Qnom, DESIGN.Te,
 
 # the loop at the reference point; inputs default to the reference's (constant)
 function evaporator_loop(r, ref; valve, Ts_in = t -> ref.Ts_in, speed = t -> 1.0, void = BhagwatGhajar(),
-                         delay = SensorDelay(0.0; n = 0), cells = 1, outlet = NoMist())
+                         delay = SensorDelay(0.0; n = 0), cells = 1, outlet = NoMist(), x_dryout = 1.0, cooper = 1.5)
     de = DynamicEvaporator(refrigerant = r, secondaryfluid = BRINE_PROPS, plateheatexchanger = PHX, Vs = ref.Vs,
                            G_void = OptimalGshpFlow.channel_mass_flux(PHX, ref.m), secondary_htc = BRINE_HTC, void = void,
-                           cells = cells)
+                           cells = cells, x_dryout = x_dryout, cooper = cooper)
     return EvaporatorValveLoop(evaporator = de, compressor = ref.sc, valve = valve, pc = ref.pc, h_in = ref.h_liq,
                                Ts_in = Ts_in, speed = speed, delay = delay, outlet = outlet)
 end
