@@ -2666,3 +2666,34 @@ coefficient *rises* with quality (the `phi_convective` shape: no effect on the M
 inception at x ≈ 0.9–0.95 (earlier at lower mass velocity), then drops steeply. This supports a
 dryout quality ≈ 0.9 at our low mass fluxes (G 4.5–13) — the case the quasi-steady split predicts
 to be stabilising; the moving dryout front itself remains the open question.
+
+### Finite volumes, cell-centred (2026-12-15, `feature/fv-cell-centred`): dryout resolved
+Reformulation of `examples/distributed_outlet.jl`: cell-centred enthalpies with the *local* void
+fraction at the cell's quality (instead of the mean over each cell's quality interval), blended to
+the vapour over ±0.5 % of the latent heat at the dew point: the energy capacity
+∂U/∂h − h ∂M/∂h = α′(x)[ρv(1 − x) + ρl x]/(hv − hl) > 0 for any void model (well posed); equilibria
+now by Newton continuation in the setting (0.25 K steps), linear margins at each. B−5, 50 % speed,
+PI Kp 0.1, slip (Bhagwat–Ghajar):
+- **No dryout (Cooper)**: linear boundary n = 10: ≈ 2.0 K; n = 20: 2.75–2.5 K; n = 40: 2.75–2.25 K,
+  not monotonic in the setting: the margin depends on where the dew point sits relative to the cell
+  faces (staircase of the finite volumes, ±0.25 K); consistent with the moving boundary (2.5 K).
+- **Dryout resolved (x_d 0.92, drop width w 0.04; Cooper or `phi_longo`; n = 20 and 40)**: boundary
+  2.5–2.75 K, and below it larger growth rates than without dryout (2.0 K: +0.03 / +0.04 1/s against
+  +0.002). The moving-boundary quasi-steady split at the same point: stable down to 2.0 K
+  (−0.011). **Correction: the "mean dryout stabilises" result of `feature/dryout-outlet` is an
+  artefact of the quasi-steady split** (mist part without wall storage, its share algebraic in the
+  state); resolved in space and time, dryout does not stabilise, it slightly destabilises at low
+  settings. The coefficient shape before dryout (Cooper vs Longo) makes no difference.
+- **Sharp drop (w = 0.01 < a cell's quality span ≈ 0.04)**: irregular linear margins (3.0 K
+  unstable, 2.75 / 2.5 K stable) and a sustained fluctuation at 3.0 K after a brine step, the dryout
+  front jumping between cells: n = 20: outlet 1.00 K p-p, sensed 0.41 K, front 0.852–0.910; n = 40:
+  outlet 0.66 K, sensed 0.27 K, front 0.873–0.908. The amplitude shrinks with the cell size (front
+  excursion ≈ 1.2–1.4 cells): the signature of a discretisation artefact, as feared for Gruhle &
+  Isermann's fluctuation (their 5 Hz cycle in lumped sections). A finer mesh (n = 80) would confirm
+  the trend; in any case it stays below the ±0.5 K criterion at the sensor. A physical outlet
+  fluctuation (Huelle: droplets, intermittent dry patches) is outside a 1D equilibrium model.
+Consequences: (1) the `x_dryout` option of `DynamicEvaporator` (quasi-steady) must not be used to
+predict stability (steady capacity only) until it gets a dryout-front state; (2) with dryout at
+x ≈ 0.9 (Longo 2022 at our mass fluxes) the predicted MSS stays at ≈ 2.5 K here, set by the liquid
+hold-up; (3) the remaining outlet branch (MSS rising with load) is not produced by deterministic
+1D physics with sharp α at dryout once the mesh is refined.
