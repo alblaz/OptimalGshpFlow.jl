@@ -2564,3 +2564,25 @@ margin shrinking toward low setting and low Te); ×2 hunts at B−5, 50 % speed 
   −14.3 °C, see above); with linear margins also shrinking at low Te both point the same way.
 Next: open the PR; then the outlet mechanism (a distributed dryout / mist outlet, or a Huelle-type
 fluctuation input scaled with heat flux) so that both branches of the MSS line are predicted.
+
+### Dryout in the two-phase zone, quasi-steady (2026-12-14, `feature/dryout-outlet`)
+Literature (docs/dev/hunting-literature.md): Gruhle & Isermann 1985 (α(x) drop at dryout as a switch:
+outlet fluctuations), Claesson 2005 (plate, R134a: mist zone inferred, x_dryout(Bo X_LM); at R290
+boiling numbers x_dryout ≈ 1), Kim & Mudawar 2013 (tubes, 0.80–0.84 extrapolated): uncertain, hence
+a parameter. `DynamicEvaporator(; x_dryout, cooper)`: below x_dryout a mist part at the
+high-quality end of the two-phase zone with the saturated-vapour coefficient, its share from the
+quasi-steady quality profile (no new state; inventory unchanged; x_dryout = 1: the previous model).
+Results (PI 3.5 K, brine −2.3 °C): x_d 0.95 / 0.9 / 0.85 / 0.8 → wetted share of the zone 0.74 /
+0.53 / 0.38 / 0.27, Te −0.7 / −1.6 / −2.6 / −3.8 K, capacity −3 / −6 / −10 / −14 %. Map (PI Kp 0.1):
+**the mean dryout stabilises**: x_d 0.9 MSS < 0.5 K everywhere (linear 1.0 K at B−5/B0, 50 %, the
+limit cycle within ±0.5 K), x_d 0.8 linearly stable down to 0.5 K everywhere (B−5, 50 %: maxRe
+−0.0082 at 0.5 K, against +0.0026 at x_d 0.9 and an MSS of 2.5 K without dryout). Mechanism: near
+the outlet the mist part and the superheat zone have similar (gas) coefficients, so the flow shifts
+the high-α boiling front upstream, not at the outlet: the outlet temperature becomes less sensitive
+to the flow (and lowering the setting gains little capacity: +0.9 % from 3 to 0.5 K at x_d 0.8,
++8.5 % without dryout). Consequence: the destabilising outlet branch of the measured MSS lines
+cannot come from the *mean* dryout; it must come from the fluctuating dryout front (Huelle; Gruhle &
+Isermann's switch), which an averaged moving-boundary model cannot have.
+Next: a distributed outlet (finite volumes over the high-quality end and the superheat zone with
+α(x) dropping at dryout) to test whether a self-sustained fluctuation of the dryout front appears,
+its dependence on the discretisation (an artefact check), and its amplitude at the sensor.

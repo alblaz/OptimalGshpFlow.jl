@@ -186,4 +186,21 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     cc(τ) = collect(OG._conserved(de3, xp[1] + τ * dx3[1], xp[2] + τ * dx3[2], (xp[3] + τ * dx3[3], xp[4] + τ * dx3[4], xp[5] + τ * dx3[5]), h_in))
     dc = dderivative(cc, 0.0)
     @test isapprox(dc[8] + xp[1] * dc[9], (dc[5] + lp.m_out) * xp[4] - lp.m_out * xp[5] + lp.Qr_cells[3]; rtol = 1e-8)
+
+    # dryout: a mist part at the high-quality end of the two-phase zone carrying x_d → 1 (quasi-steady
+    # quality profile); less heat than without; at rest in the loop; derivatives through the split
+    ded = DynamicEvaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = phx, Vs = 3e-4, G_void = 8.0, x_dryout = 0.9)
+    Ld = EvaporatorValveLoop(evaporator = ded, compressor = sc, valve = txv, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)
+    xd, _ = newton_solve((du, x) -> steady_residual!(du, x, Ld), xs; tol = 1e-12, chunk = C6)
+    ld = loop_state(Ld, xd, 0.0)
+    zp = OG._zone_properties(ded, xd[1], xd[3], h_in)
+    zq = OG._zone_heat(ded, zp, xd[1], xd[2], (xd[3],), xd[4], (xd[5],), Ts0, ld.m_out)
+    zm = OG._mist_split(ded, zq.f_wet, zq.Ts_m, xd[1], xd[2], ld.Te, xd[4], zp.x_in, 1.0, OG._mist_htc(ded, xd[1], ld.m_out))
+    @test 0 < zq.f_wet < 1 && abs(zm.R) < 1e-6 * ld.Qr1
+    @test isapprox(zm.Qm / ld.Qr1, (1 - 0.9) / (1 - zp.x_in); rtol = 1e-8) && isapprox(zm.Qm + zm.Qw.Qr, ld.Qr1; rtol = 1e-10)
+    @test ld.Qr1 + ld.Qr2 < ls.Qr1 + ls.Qr2 && ld.Te < ls.Te
+    dxd = zeros(6); dynamics!(dxd, xd, Ld, 0.0)
+    @test abs(dxd[1]) < 1e-3 && all(abs.(dxd[2:end]) .< 1e-8)
+    gQ(Tw) = loop_state(Ld, [xd[1:3]; Tw; xd[5:end]], 0.0).Qr1
+    @test isapprox(dderivative(gQ, xd[4]), (gQ(xd[4] + 1e-4) - gQ(xd[4] - 1e-4)) / 2e-4; rtol = 1e-5)
 end

@@ -34,6 +34,15 @@ refrigerant inlet (brine through the cells from the outlet end). Walls: one temp
 cell, share of the plates' heat capacity by length; when the boundaries move the wall is exchanged
 at the mean of the adjacent temperatures (conservative).
 
+Dryout (user 2026-12-14, the outlet branch of the MSS line): with `x_dryout < 1` the two-phase zone
+has a mist part at its high-quality end (x_d → 1, met first by the brine) with the coefficient of
+saturated vapour (Claesson 2005: single-phase gas coefficient in the mist; his fit of the boiling
+data with mist used a Cooper constant of 1.385 instead of 1.5, `cooper`). The split is quasi-steady:
+no state of its own; the wetted share follows from the steady quality profile (the mist part
+carries the heat of x_d → 1), the mist part's wall at its local steady state. The inventory is
+unchanged (the mean void over x_in → 1 does not depend on the heat transfer). Dryout in plate
+evaporators is uncertain (docs/dev/hunting-literature.md): a parameter for sensitivity studies.
+
 Zone switching (user 2026-12-13: floodback, hunting): when the two-phase zone reaches the outlet
 (ξ → 1 − δ) the evaporator becomes *flooded*: one two-phase zone over the whole plate, outlet quality
 `x_out < 1` (state `h_out` below the dew enthalpy), the compressor drawing wet vapour (homogeneous
@@ -45,12 +54,15 @@ Mass and energy are conserved across a switch up to O(δ) (the superheat zone's 
 """
     DynamicEvaporator(; refrigerant, secondaryfluid, plateheatexchanger, Vs, G_void,
                       void = BhagwatGhajar(), secondary_htc = Wanniarachchi(), Cw = plate_heat_capacity(plateheatexchanger),
-                      cells = 1)
+                      cells = 1, x_dryout = 1.0, cooper = 1.5)
 
 Plate evaporator for dynamic simulation (moving boundary, two zones; pure fluid, no refrigerant
 pressure drop): brine volume flow `Vs` [m³/s], void-fraction model `void` evaluated at the
 reference mass flux `G_void` [kg/(m² s)] (time-invariant mean void), wall heat capacity `Cw` [J/K],
-the superheat zone in `cells` cells moving with the boundary (its distributed lag; 1: one zone).
+the superheat zone in `cells` cells moving with the boundary (its distributed lag; 1: one zone),
+dryout quality `x_dryout` (≥ 1: none; below, a quasi-steady mist part with the vapour coefficient
+at the high-quality end of the two-phase zone) and the leading constant `cooper` of the Cooper ×
+boiling correlation (1.5; Claesson's fit with mist: 1.385).
 See [`EvaporatorValveLoop`](@ref) for the states and equations.
 """
 struct DynamicEvaporator{N, R <: AbstractRefrigerant, S <: SecondaryFluid, P <: PlateHeatExchanger, W <: PlateHeatTransfer,
@@ -64,17 +76,20 @@ struct DynamicEvaporator{N, R <: AbstractRefrigerant, S <: SecondaryFluid, P <: 
     G_void::T
     Cw::T
     V::T                     # refrigerant-side volume [m³]
+    x_dryout::T              # dryout quality (≥ 1: none)
+    cooper::T                # leading constant of the Cooper boiling correlation
 end
 function DynamicEvaporator(; refrigerant, secondaryfluid, plateheatexchanger, Vs, G_void, void::VoidFraction = BhagwatGhajar(),
                            secondary_htc::PlateHeatTransfer = Wanniarachchi(), Cw = plate_heat_capacity(plateheatexchanger),
-                           cells::Int = 1)
+                           cells::Int = 1, x_dryout = 1.0, cooper = 1.5)
     cells >= 1 || throw(ArgumentError("DynamicEvaporator: cells ≥ 1"))
-    Vs, G_void, Cw = promote(float(Vs), float(G_void), float(Cw))
+    0 < x_dryout || throw(ArgumentError("DynamicEvaporator: x_dryout > 0"))
+    Vs, G_void, Cw, x_dryout, cooper = promote(float(Vs), float(G_void), float(Cw), float(x_dryout), float(cooper))
     return _dynamic_evaporator(Val(cells), refrigerant, secondaryfluid, plateheatexchanger, secondary_htc, void, Vs, G_void, Cw,
-                               oftype(Vs, channel_volume(plateheatexchanger)))
+                               oftype(Vs, channel_volume(plateheatexchanger)), x_dryout, cooper)
 end
-_dynamic_evaporator(::Val{N}, r::R, sf::S, phx::P, w::W, v::V, Vs::T, G::T, Cw::T, Vol::T) where {N, R, S, P, W, V, T} =
-    DynamicEvaporator{N, R, S, P, W, V, T}(r, sf, phx, w, v, Vs, G, Cw, Vol)
+_dynamic_evaporator(::Val{N}, r::R, sf::S, phx::P, w::W, v::V, Vs::T, G::T, Cw::T, Vol::T, xd::T, C::T) where {N, R, S, P, W, V, T} =
+    DynamicEvaporator{N, R, S, P, W, V, T}(r, sf, phx, w, v, Vs, G, Cw, Vol, xd, C)
 "Number of cells of the superheat zone of a [`DynamicEvaporator`](@ref)."
 ncells(::DynamicEvaporator{N}) where {N} = N
 
@@ -364,7 +379,7 @@ _valve_state_names(v::BulbTXV) = n_valve_states(v) == 1 ? (:T_bulb,) : (:T_bulb,
 _valve_state_names(::PIValve) = (:T_s, :I)
 
 # Cooper × 1.5 (as `evaporator_uvalue_twophase`) is h = c q^0.67: the constant c
-_cooper_c(r, p) = 1.5 * 55 * (p / critical_pressure(r))^0.12 / ((-log10(p / critical_pressure(r)))^0.55 *
+_cooper_c(r, p, C = 1.5) = C * 55 * (p / critical_pressure(r))^0.12 / ((-log10(p / critical_pressure(r)))^0.55 *
                   (molar_mass(r) * 1000)^0.5)
 
 # refrigerant properties of the zones at (p, h_out): saturation, inlet quality, outlet temperature
@@ -453,12 +468,74 @@ function _zone_heat(e::DynamicEvaporator{N}, zp, p, ξ, hs, Tw1, Tw2s, Ts_in, m_
         end
         Qb[k], Qr[k], Ts = z.Qb, z.Qr, z.Ts_m
     end
-    # two-phase zone: isothermal refrigerant, ε = 1 − e^(−NTU), Cooper's flux dependence solved for q
-    z1 = _twophase_heat(e, Ts, Ts, p, ξ, Te, Tw1)
-    for _ in 1:3
-        z1 = _twophase_heat(e, Ts, (Ts + z1.Ts_out) / 2, p, ξ, Te, Tw1)
+    # two-phase zone: isothermal refrigerant, ε = 1 − e^(−NTU), Cooper's flux dependence solved for q;
+    # beyond the dryout quality a mist part
+    z1 = _twophase_zone_heat(e, Ts, p, ξ, Te, Tw1, zp.x_in, one(Te), m_out)
+    return (Qb1 = z1.Qb, Qr1 = z1.Qr, Qb2 = Tuple(Qb), Qr2 = Tuple(Qr), Ts_m = Ts, Ts_out = z1.Ts_out, hr1 = z1.hr, f_wet = z1.f_wet)
+end
+
+# the two-phase zone (plate share ξ, qualities x_in → x_end) with the brine entering at Ts: the wetted
+# part (Cooper boiling, wall Tw1) alone, or with dryout at `e.x_dryout` < x_end also a mist part at
+# the high-quality end (first met by the brine), with the coefficient of saturated vapour at the flow
+# `m` (Claesson 2005: single-phase gas coefficient in the mist), quasi-steady (its wall at the
+# local steady state; the zone's wall capacity stays with the wetted part). The wetted share f of the
+# zone follows from the quasi-steady quality profile: the mist part carries the heat of x_d → x_end,
+# Q_m (x_d − x_in) = Q_w (x_end − x_d).
+function _twophase_zone_heat(e::DynamicEvaporator, Ts, p, ξ, Te, Tw1, x_in, x_end, m)
+    xd = e.x_dryout
+    if xd >= x_end || xd <= x_in
+        z = _wet_heat(e, Ts, p, ξ, Te, Tw1)
+        return (Qb = z.Qb, Qr = z.Qr, Ts_out = z.Ts_out, hr = z.hr, f_wet = one(z.Qr))
     end
-    return (Qb1 = z1.Qb, Qr1 = z1.Qr, Qb2 = Tuple(Qb), Qr2 = Tuple(Qr), Ts_m = Ts, Ts_out = z1.Ts_out, hr1 = z1.hr)
+    hg = _mist_htc(e, p, m)
+    # Float64 safeguarded Newton on f (bracket [0, 1]: R(0) > 0 > R(1)), derivative by a dual number
+    # with its own tag, then one Newton step in the number type of the arguments
+    a = (_primal(Ts), _primal(p), _primal(ξ), _primal(Te), _primal(Tw1), _primal(x_in), _primal(x_end), _primal(hg))
+    lo, hi, f0, dR = 0.0, 1.0, 0.5, -1.0
+    for _ in 1:30
+        fd = ForwardDiff.Dual{_DryTag}(f0, one(f0))
+        R = _mist_split(e, fd, a...).R
+        r0, dR = ForwardDiff.value(R), ForwardDiff.partials(R, 1)
+        r0 > 0 ? (lo = f0) : (hi = f0)
+        f1 = f0 - r0 / dR
+        f1 = lo < f1 < hi ? f1 : (lo + hi) / 2
+        abs(f1 - f0) < 1e-12 && (f0 = f1; break)
+        f0 = f1
+    end
+    zf = _mist_split(e, f0, Ts, p, ξ, Te, Tw1, x_in, x_end, hg)
+    f = f0 - zf.R / dR
+    z = _mist_split(e, f, Ts, p, ξ, Te, Tw1, x_in, x_end, hg)
+    return (Qb = z.Qw.Qb + z.Qm, Qr = z.Qw.Qr + z.Qm, Ts_out = z.Qw.Ts_out, hr = z.Qw.hr, f_wet = f)
+end
+struct _DryTag end
+
+# the wetted part with the brine entering at Ts (brine properties at the part's mean temperature)
+function _wet_heat(e, Ts, p, ξ, Te, Tw1)
+    z = _twophase_heat(e, Ts, Ts, p, ξ, Te, Tw1)
+    for _ in 1:3
+        z = _twophase_heat(e, Ts, (Ts + z.Ts_out) / 2, p, ξ, Te, Tw1)
+    end
+    return z
+end
+
+# mist part (share (1 − f) ξ, quasi-steady ε-NTU, brine properties at its inlet) and wetted part (share
+# f ξ) at the wetted share f; R = Q_m (x_d − x_in) − Q_w (x_end − x_d)
+function _mist_split(e, f, Ts, p, ξ, Te, Tw1, x_in, x_end, hg)
+    sf, phx = e.secondaryfluid, e.plateheatexchanger
+    bp = _brine_props(sf, Ts)
+    Cb = bp[1] * bp[4] * e.Vs
+    hb = h_plate(e.secondary_htc, e.Vs, phx, bp)
+    U = inv(inv(hb) + inv(hg))
+    Qm = (1 - exp(-U * phx.A * ξ * (1 - f) / Cb)) * Cb * (Ts - Te)
+    Qw = _wet_heat(e, Ts - Qm / Cb, p, ξ * f, Te, Tw1)
+    return (R = Qm * (e.x_dryout - x_in) - Qw.Qr * (x_end - e.x_dryout), Qm = Qm, Qw = Qw)
+end
+
+# coefficient of saturated vapour at the mass flow m (Wanniarachchi, as the superheat zone)
+function _mist_htc(e::DynamicEvaporator, p, m)
+    r = e.refrigerant
+    ρv = ρ_dew(r, p)
+    return h_platehex_wanniarachchi(m / ρv, e.plateheatexchanger, (ρv, μ_dew(r, p), λ_dew(r, p), cp_dew(r, p)))
 end
 
 _brine_props(sf, T) = (sf.ρ(T), sf.μ(T), sf.λ(T), sf.cp(T))
@@ -489,7 +566,7 @@ function _twophase_heat(e::DynamicEvaporator, Ts_m, Tsm, p, ξ, Te, Tw1)
     Cb = bp[1] * bp[4] * e.Vs
     hb = h_plate(e.secondary_htc, e.Vs, phx, bp)
     A1 = phx.A * ξ
-    c = _cooper_c(r, p)
+    c = _cooper_c(r, p, e.cooper)
     ΔT = Tw1 - Te
     # Newton on g(q) = q A₁ R_r(q) − |ΔT| with Float64 values, then one step in the number type of the
     # arguments (dual numbers of an outer derivative): the exact derivatives of the root
@@ -620,10 +697,8 @@ function _loop_state_flooded(s::EvaporatorValveLoop, x, t)
     ρsu = inv(x_out / sat.ρd + (1 - x_out) / sat.ρb)
     m_out = ρsu * c.Vs * c.speed * volumetric_efficiency(c, p, s.pc)
     Ts_in = s.Ts_in(t)
-    z1 = _twophase_heat(e, Ts_in, Ts_in, p, one(p), Te, Tw1)
-    for _ in 1:3
-        z1 = _twophase_heat(e, Ts_in, (Ts_in + z1.Ts_out) / 2, p, one(p), Te, Tw1)
-    end
+    # (x_out > 1 only in trial steps beyond the switch, the density's C¹ extension: no mist part there)
+    z1 = _twophase_zone_heat(e, Ts_in, p, one(p), Te, Tw1, (s.h_in - hl) / (hv - hl), min(x_out, one(x_out)), m_out)
     f = _valve_flow(s.valve, s, p, Te, xv)
     return (Te = Te, Tout = Te, Tsens = Te, SH = zero(Te), SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = z1.Qb, Qb2 = zero(z1.Qb), Qr1 = z1.Qr, Qr2 = zero(z1.Qr), Ts_m = Ts_in, Ts_out = z1.Ts_out, Ts_in = Ts_in,

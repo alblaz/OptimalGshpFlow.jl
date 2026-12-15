@@ -29,7 +29,8 @@ pi_mss(r; SH_set = 3.5, Kp = 0.05, line = MSSLine(θmin = 3.0, θmax = 5.0, Qmin
     (name = name, valve = () -> eev(r; SH_set = SH_set, Kp = Kp), outlet = MistOutlet(line; k = k), delay = SuctionLine())
 
 _cfg_loop(r, ref, cfg, Ts_in, speed) =
-    evaporator_loop(r, ref; valve = cfg.valve(), delay = cfg.delay, outlet = cfg.outlet, Ts_in = Ts_in, speed = speed)
+    evaporator_loop(r, ref; valve = cfg.valve(), delay = cfg.delay, outlet = cfg.outlet, Ts_in = Ts_in, speed = speed,
+                    x_dryout = get(cfg, :x_dryout, 1.0), cooper = get(cfg, :cooper, 1.5))
 
 # steady state at (Ts, speed) by continuation from (Ts0, speed0) at x0, in steps of ≤ 0.1 speed, ≤ 1.5 K
 function continue_to(r, ref, cfg, x0, (Ts0, sp0), (Ts, sp))
@@ -113,8 +114,10 @@ No input sets the MSS: it follows from the evaporator gain dSH/dṁ (rising at l
 low evaporating temperature), the sensor path (suction line) and the valve.
 =#
 # a family of configurations by setting; `s0`: a setting whose steady state the reference guess reaches
-pi_setting(r; Kp = 0.05, Ti = 60.0, τs = 10.0) =
-    (name = "PI Kp=$(Kp) Ti=$(Ti)", s0 = 3.5, cfg = SH -> (name = "", valve = () -> eev(r; SH_set = SH, Kp = Kp, Ti = Ti, τs = τs), outlet = NoMist(), delay = SuctionLine()))
+pi_setting(r; Kp = 0.05, Ti = 60.0, τs = 10.0, x_dryout = 1.0, cooper = 1.5) =
+    (name = "PI Kp=$(Kp) Ti=$(Ti)" * (x_dryout < 1 ? " x_d=$(x_dryout)" : ""), s0 = 3.5,
+     cfg = SH -> (name = "", valve = () -> eev(r; SH_set = SH, Kp = Kp, Ti = Ti, τs = τs), outlet = NoMist(), delay = SuctionLine(),
+                  x_dryout = x_dryout, cooper = cooper))
 txv_setting(r; scale = 1.0, τ = 20.0, friction = nothing) =
     (name = "TXV ×$(scale)" * (friction === nothing ? "" : " friction $(friction.Δp / 1e3) kPa"),
      s0 = 3.0, cfg = SS -> (name = "", valve = () -> scaled_txv(r; scale = scale, τ = τ, SS = SS, friction = friction), outlet = NoMist(), delay = SuctionLine()))
