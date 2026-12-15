@@ -32,7 +32,7 @@ using OrdinaryDiffEqRosenbrock: DiscreteCallback, terminate!
 const OG = OptimalGshpFlow
 const ForwardDiff = OG.ForwardDiff
 
-struct FVLoop{R, S, P, W, V, L, C, F1, F2, VD}
+struct FVLoop{R, S, P, W, V, L, C, F1, F2, VD, PH}
     r::R
     sf::S
     phx::P
@@ -54,6 +54,7 @@ struct FVLoop{R, S, P, W, V, L, C, F1, F2, VD}
     y_fixed::Float64         # opening when open loop (Kp = 0)
     void::VD                 # void-fraction model of the cell inventories
     G_void::Float64
+    phi::PH                  # quality shape of the boiling coefficient: h = φ(x) × Cooper
 end
 
 """
@@ -63,11 +64,11 @@ end
 The finite-volume evaporator loop at the reference point of `examples/dynamic_evaporator.jl`.
 """
 function fv_loop(r, ref; n = 20, SH_set = 3.5, Kp = 0.1, Ti = 60.0, τs = 10.0, x_d = 1.0, w = 0.02, cooper = 1.5,
-                 Ts_in = t -> ref.Ts_in, speed = t -> 1.0, y_fixed = 0.6, void = BhagwatGhajar())
+                 Ts_in = t -> ref.Ts_in, speed = t -> 1.0, y_fixed = 0.6, void = BhagwatGhajar(), phi = one)
     v = eev(r; SH_set = SH_set, Kp = Kp, Ti = Ti, τs = τs)
     return FVLoop(r, BRINE_PROPS, PHX, BRINE_HTC, v, SuctionLine(), ref.sc, n, ref.Vs, plate_heat_capacity(PHX),
                   channel_volume(PHX), ref.pc, ref.h_liq, Ts_in, speed, x_d, w, cooper, y_fixed, void,
-                  OG.channel_mass_flux(PHX, ref.m))
+                  OG.channel_mass_flux(PHX, ref.m), phi)
 end
 
 _iTw(F) = F.n + 2
@@ -151,7 +152,7 @@ function fv_state(F::FVLoop, x, t)
         Tb -= Qb[i] / Cb
         xq = (x[1 + i] - hl) / (hv - hl)
         ΔT = OG._smoothplus(Tw - Te, 0.05)
-        hw = (cc * ΔT^0.67)^(1 / 0.33)
+        hw = F.phi(clamp(xq, zero(xq), one(xq))) * (cc * ΔT^0.67)^(1 / 0.33)
         s = _smoothstep((xq - (F.x_d - F.w / 2)) / F.w)
         Q[i] = (hw + s * (hg - hw)) * A * (Tw - Tr[i])
     end
@@ -334,3 +335,13 @@ function fv_remesh(x, n_old, n, h_in)
     Tw = [lin(zc_old, Tw_old, clamp((i - 0.5) / n, zc_old[1], zc_old[end])) for i in 1:n]
     return [x[1]; h; Tw; x[(2n_old + 2):end]]
 end
+
+# quality shapes of the boiling coefficient (multipliers of Cooper), normalised to a mean of 1 over
+# x = 0.2 … 1 (the inlet quality ≈ 0.2–0.25): the steady capacity stays close to Cooper alone
+# - `phi_amalfi`: rising to a peak at x = 0.1, then falling to 40 % of the peak at x = 1 (the local
+#   infrared data of Amalfi et al. 2016, R245fa, plate: rise to x ≈ 0.05–0.1, about half the peak
+#   at x ≈ 0.2–0.45; extrapolated linearly beyond);
+# - `phi_convective`: increasing with quality (the convective term of averaged plate correlations).
+_norm(f) = (xs = range(0.2, 1.0, length = 401); f0 = x -> f(x); m = sum(f0, xs) / length(xs); x -> f0(x) / m)
+const phi_amalfi = _norm(x -> x <= 0.1 ? 0.7 + 3x : 1.0 - 0.6 * (x - 0.1) / 0.9)
+const phi_convective = _norm(x -> 0.6 + 0.8x)

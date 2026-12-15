@@ -2635,3 +2635,34 @@ the physically appropriate class, so the prediction is robust within it, but a m
 charge (or a plate-specific void correlation) is the calibration point that matters most for the
 absolute MSS. Next: the hold-up as the named uncertainty of the map; the finite-volume dryout fix only
 if the outlet branch is needed.
+
+### Local two-phase coefficient along the plate (2026-12-15, `feature/local-twophase-htc`)
+Question (user): the two-phase zone is one zone with a coefficient fitted on zone-averaged data; can
+the variation of the local coefficient within it shape the hunting? The finite-volume study model
+applies Cooper locally (per cell, at the local wall superheat; Claesson 2005 Part IV found local plate
+coefficients best correlated by nucleate boiling, Cooper or Tran); `fv_loop(...; phi)` multiplies it
+by a quality shape φ(x) (mean 1 over x = 0.2–1, same capacity): `phi_amalfi` (rise to a peak at
+x = 0.1, then down to 40 % of it at x = 1: the local IR data of Amalfi et al. 2016, R245fa plate,
+about half the peak at x ≈ 0.2–0.45) and `phi_convective` (increasing, as the convective term of
+averaged plate correlations). B−5, 50 % speed, PI Kp 0.1, n = 20, simulated (−0.5 K brine step,
+fluctuation over the last 400 of 900 s):
+
+| shape | 3.5 K | 3.0 K | 2.5 K | 2.0 K |
+|---|---|---|---|---|
+| Cooper | stable | stable (0.03 K sensed) | hunting (2.02 K, floodback) | hunting (2.02 K) |
+| Amalfi-like | stable | stable (0.02 K) | hunting (1.99 K) | hunting (2.00 K) |
+| convective | stable | stable (0.09 K) | hunting (2.06 K) | hunting (2.04 K) |
+
+The MSS (2.5–3.0 K), the amplitude and the steady state (Te within 0.05 K, dew point 0.797–0.798)
+do not depend on the shape. Why: the boiling coefficient (≈ 1800–3600 W/m²K along the zone) is in
+series with the brine (≈ 3200) and self-regulating (Cooper, h ∝ q^0.67: where it is lower the wall
+superheat and the flux rise); the outlet dynamics are set by the liquid hold-up and by the contrast
+at the dew point (boiling vs vapour ≈ 144 W/m²K, 10–25 ×), which every shape keeps. Only a drop
+to vapour-like values *before* x = 1 (dryout) changes the picture (mean dryout: stabilising).
+Conclusion: the zone-averaged coefficient of the moving-boundary model is adequate for the hunting
+prediction; local variation within the wetted two-phase region is a second-order effect.
+Local BPHE data at our conditions (Longo et al. 2022, R32/R410A, T_sat 10 °C, G 10–39 kg/m²s): the
+coefficient *rises* with quality (the `phi_convective` shape: no effect on the MSS) up to dryout
+inception at x ≈ 0.9–0.95 (earlier at lower mass velocity), then drops steeply. This supports a
+dryout quality ≈ 0.9 at our low mass fluxes (G 4.5–13) — the case the quasi-steady split predicts
+to be stabilising; the moving dryout front itself remains the open question.

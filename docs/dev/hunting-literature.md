@@ -157,8 +157,8 @@ the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `Mi
 - No dryout-quality correlation for plate heat exchangers could be read (Claesson 2005, cited in the
   ASHRAE RP-1352 review as x_dryout(Bo, NTU_sp), not accessible; publisher pages blocked). Plate
   data are mixed: some show the coefficient still rising above x ≈ 0.7, an IR study of R32/R410A in
-  a BPHE (Appl. Therm. Eng. 2022, abstract only) a peak at x ≈ 0.45–0.6 and a rapid drop, with the
-  dryout zone depending on mass flux and outlet superheat. A three-zone (two-phase, liquid
+  a BPHE (Longo et al., Appl. Therm. Eng. 2022: thermocouples, not IR; read in full later, see
+  below — the "peak at x ≈ 0.45–0.6" of the search snippet was wrong: it rises to x ≈ 0.9). A three-zone (two-phase, liquid
   deficient, superheat) brazed evaporator model found the mean coefficient sensitive to the dryout
   quality but the total duty not.
 - Kim & Mudawar 2013 (IJHMT 64, 1226–1238; 997 points, 26 sources, MAE 12.5 %):
@@ -194,6 +194,28 @@ the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `Mi
   superheat; x_d = 0.7–0.9 after Pierre and Sthapak): the mean coefficient is sensitive to x_d,
   the duty is not. Will et al. 2023 (R290 BPHE, IR method): no separate low-α zones visible
   (condenser mode); a method paper, no evaporator dryout result.
+
+- **Amalfi, Thome, Solotych & Kim 2016** (IJHMT 103; R245fa, prototype plate 1 mm pressing depth,
+  β 65°, electrically heated, high-resolution IR; G 10–85 kg/m²s, q 0.2–4.1 kW/m², T_sat 19–35 °C,
+  x 0.05–0.90): quasi-local coefficients 1250–4800 W/m²K, rising with x up to ≈ 0.05–0.1, then
+  falling (≈ half at x 0.2–0.45 for G 15–35); strongly heat-flux dependent at low quality (nucleate
+  boiling), not at high quality; a sudden drop near the outlet port attributed to partial dryout from
+  maldistribution, less with higher mass flux. Notes that averaged data over large quality changes
+  are not useful for local methods.
+
+- **Longo, Mancin, Righetti & Zilio 2022** (Appl. Therm. Eng. 215, 118930,
+  doi:10.1016/j.applthermaleng.2022.118930; R32 and R410A, BPHE test section with one refrigerant and
+  two water channels, counter flow, up-flow, 36 thermocouples in thick plates: local coefficient in 9
+  sections; T_sat ≈ 10 °C, G 10–39 kg/m²s, q 0.6–37 kW/m², x_in 0.28–0.38 → x_out ≈ 1.00, the
+  operating condition of real evaporators): the coefficient is lower in section 1 (inlet
+  distribution), **rises with quality** from ≈ 2000–5000 W/m²K at x ≈ 0.4 to ≈ 4000–8000 at
+  x ≈ 0.85–0.95, then **drops steeply from dryout inception in sections 8–9** (to near zero at x = 1);
+  dryout starts **earlier at lower mass velocity** (≈ 0.9 at 10–15 kg/m²s, ≈ 0.95 at 30–39). Nucleate
+  boiling governs (Cooper MAPE 14 / 12 %, Longo 2015 model 12 / 9 %, Amalfi 2016 correlation 6.5 /
+  10 %); mass velocity and heat flux vary together in the tests (constant quality change), so their
+  effects cannot be separated. Compared with Claesson's dryout correlation (x_dryout ≈ 1 at R290
+  boiling numbers, dryout earlier at *higher* mass flux) this points the other way: at our low
+  channel mass fluxes (4.5–13 kg/m²s) dryout inception around x ≈ 0.9 is plausible.
 
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
