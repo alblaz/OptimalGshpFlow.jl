@@ -2777,3 +2777,24 @@ in the drivers.
   carrying the load, Te settles below T_mop by the opening-superheat share, ≈ OS × lift).
   Defaults Inf: the previous models. Tests: stroke (superheat +), TXV MOP (Te below T_mop), EEV MOP
   (Te just above T_mop, SH above the setpoint, at rest). JET clean.
+
+### Superheat at high evaporating temperature: the three causes (2026-12-15, `feature/superheat-high-te`)
+`examples/superheat_high_te.jl`: `superheat_sweep(r, ref, cfg; Ts, Tc)`, steady states of the loop
+over brine inlet B0…B30 × condensing temperature 30/40/50 °C (full speed, R290 example machine),
+valves `eev_cfg(r; size, T_mop)` (PI 3.5 K), `txv_cfg(r; size, stroke, T_mop)`; the active limit
+reported. Results:
+- **EEV fully open** (×1, sized at the design point): SH held at 3.5 K up to y = 1, then the
+  evaporator is starved: Tc 30 °C from B20 (SH 8.7 K, 20.3 K at B30), Tc 40 °C from B25 (6.2 K;
+  14.6 K at B30), Tc 50 °C at B30 (5.4 K). A 0.8 × valve: 5 K of brine earlier. Te keeps creeping
+  up (8.1 → 9.3 °C at Tc 30), the capacity levels off. Strongly dependent on the condensing
+  temperature (valve Δp): mild weather with a low flow temperature is the critical case.
+- **MOP, EEV** (T_mop 8 °C): Te flat at 7.4–8.0 °C from B20 for every Tc, SH rising ≈ 5–6 K per
+  5 K of brine, opening below 1 and falling. **MOP charge, TXV** (8 °C): Te flat at 3–4.7 °C (below
+  the MOP by the opening-superheat share), from B15, SH rising likewise.
+- **TXV droop** (stroke 1.5): SH rising gradually from B0: 7.0 → 8.6 K (Tc 30), 6.4 → 8.4 K (40),
+  6.0 → 7.5 K (50); the lift 0.74–1.4; the end stop only at Tc 30 °C from B25 (then starved).
+- Fingerprints in manufacturer data: valve fully open — y = 100 %, superheat flat then rising,
+  onset moving with the condensing temperature; MOP — Te flat at a fixed value independent of the
+  condensing temperature, opening below 100 %; TXV droop — a gradual rise from low Te. In the
+  starved regimes the superheat rises about one for one with the brine temperature (Te fixed,
+  the outlet approaching the brine inlet).
