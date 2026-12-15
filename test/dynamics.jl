@@ -101,6 +101,23 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     lf = loop_state(L, xf, 0.0, Flooded)
     Jf = dderivative(τ -> collect(OG._conserved_flooded(de, xf[1] + τ * dxf[1], xf[3] + τ * dxf[3], h_in)), 0.0)
     @test isapprox(Jf[1], lf.m_in - lf.m_out; rtol = 1e-8) && isapprox(Jf[2], lf.m_in * h_in - lf.m_out * xf[3] + lf.Qr1; rtol = 1e-8)
+    # mean void following the flow (the valve's mass flux): the conserved quantities depend on the valve
+    # states too; mass and energy stay conserved along dx/dt off the steady state, two zones and flooded
+    dev = DynamicEvaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = phx, Vs = 3e-4, G_void = 8.0, void_flow_weight = 1.0)
+    Lv = EvaporatorValveLoop(evaporator = dev, compressor = sc, valve = eev, pc = pc, h_in = h_in, Ts_in = t -> Ts0, speed = t -> 1.0)
+    dxv = zeros(7); dynamics!(dxv, xe, Lv, 0.0)
+    @test maximum(abs, dxv[2:end]) < 1e-6                                 # at rest as with a fixed mean void
+    xp = copy(xe); xp[2] -= 0.03; xp[6] += 1.0; xp[7] += 20.0              # off the steady state, valve moving
+    dynamics!(dxv, xp, Lv, 0.0)
+    lv = loop_state(Lv, xp, 0.0)
+    @test abs(dxv[6]) > 1e-3 && abs(dxv[7]) > 1e-3
+    Jv = dderivative(τ -> collect(OG._inventory(Lv, xp .+ τ .* dxv)), 0.0)
+    @test isapprox(Jv[1], lv.m_in - lv.m_out; atol = 1e-10) && isapprox(Jv[2], lv.m_in * h_in - lv.m_out * xp[3] + lv.Qr1 + lv.Qr2; rtol = 1e-8)
+    xvf = [xf[1:5]; xe[6] + 2.0; 30.0]
+    dynamics!(dxv, xvf, Lv, 0.0, Flooded)
+    lvf = loop_state(Lv, xvf, 0.0, Flooded)
+    Jvf = dderivative(τ -> collect(OG._inventory(Lv, xvf .+ τ .* dxv, Flooded)), 0.0)
+    @test isapprox(Jvf[1], lvf.m_in - lvf.m_out; atol = 1e-10) && isapprox(Jvf[2], lvf.m_in * h_in - lvf.m_out * xvf[3] + lvf.Qr1; rtol = 1e-8)
     @test dxf[2] == 0 && dxf[4] == dxf[5] && lf.SH == 0 && lf.x_out ≈ 0.9
     @test switch_condition(L, xf, Flooded, 1e-3) < 0 && switch_condition(L, xs, TwoZone, 1e-3) < 0
     xm = copy(xs); @test switch_mode!(xm, L, TwoZone, 1e-3) === Flooded && xm[2] == 1 && xm[5] == xm[4]

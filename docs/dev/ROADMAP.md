@@ -2798,3 +2798,31 @@ reported. Results:
   condensing temperature, opening below 100 %; TXV droop — a gradual rise from low Te. In the
   starved regimes the superheat rises about one for one with the brine temperature (Te fixed,
   the outlet approaching the brine inlet).
+
+### Mean void following the mass flux (2026-12-15, `feature/mean-void-mass-flux`)
+`DynamicEvaporator(...; void_flow_weight = w, G_void_min)`: the mean void at the mass flux
+G_void + w (G(ṁ_in) − G_void), G(ṁ_in) the channel mass flux of the valve's flow, smoothly floored
+at `G_void_min` (default 0.2 G_void). The valve flow depends on p and the valve states only, so the
+conserved quantities stay functions of the state (exact conservation; tests along dx/dt off the
+steady state, two zones and flooded); the valve-state columns of their Jacobian enter the mass
+matrix times the valve rates, known explicitly. w = 0: the previous fixed mean void (default).
+The steady states do not depend on the void model (the balances at rest are flow balances): the
+option changes the dynamics and the stability only. Cost: ≈ 90 µs per `dynamics!` call either way.
+**Finding**: the coupling damps the superheat oscillation strongly. B−5, 50 % speed, PI Kp 0.1, the
+oscillatory mode (G_void at the operating point, 4.5 kg/m²s, then w):
+
+| setting | w = 0 | 0.25 | 0.5 | 1 |
+|---|---|---|---|---|
+| 3.0 K | −0.014 | −0.019 | −0.024 | −0.034 1/s |
+| 2.5 K | −0.0032 | −0.0099 | −0.016 | −0.029 |
+| 2.0 K | +0.0062 | −0.0021 | −0.010 | −0.026 |
+
+Mechanism: more inlet flow → higher mass flux → less slip → a larger mean void → less liquid held
+up, the opposite of the inventory lag that destabilises the loop. With w = 1 the oscillation is
+damped at every setting tried (2.0 K included, where every fixed-void version hunts). How fast and
+how fully the in-situ void follows a flow change is not known: w = 1 (the whole zone at the inlet
+flow, instantly) is an upper bound; the kinematic waves cross the zone in seconds and the zone's
+mean flux lies between inlet and outlet flow, so w ≈ 0.5 is plausible. **The void–flow coupling
+is therefore a first-order uncertainty of the predicted MSS, next to the static hold-up**: the
+fixed-void maps are the conservative (pessimistic) end. A measurement that separates them: the
+superheat response to a valve step at part load (damping of the first overshoot).
