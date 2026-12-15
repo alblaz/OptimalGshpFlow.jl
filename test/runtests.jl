@@ -27,6 +27,7 @@ include("./solutiontypes.jl")
 include("./compressor.jl")
 include("./dynamics.jl")
 include("./dynamic_condenser.jl")
+include("./dynamic_cycle.jl")
 # include("./models.jl")
 
 @testset "OptimalGshpFlow.jl" begin

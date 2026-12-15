@@ -2851,3 +2851,26 @@ split at the wall.
   dynamics. JET clean; tests ≈ 20 s.
 Next: D2b, the closed cycle (evaporator loop + compressor + condenser; the valve inlet from the
 condenser outlet, flash gas included; total charge conserved, subcooling emergent).
+
+### D2b: closed-cycle dynamics (2026-12-15, `feature/closed-cycle-dynamics`)
+`src/dynamics/cycle.jl`: `HeatPumpLoop` (evaporator + valve + sensor path, scroll compressor
+quasi-steady, `DynamicCondenser`; inputs brine and water inlet, compressor speed), `dynamics!`,
+`steady_residual!(…; M)` (rest state at the total charge), `loop_state` (evaporator and condenser
+quantities, discharge enthalpy, power, heating capacity, COP, condensing temperature, subcooling),
+`simulate` (no switching yet). The evaporator part is evaluated as an `EvaporatorValveLoop` at the
+condenser's pressure and outlet enthalpy (all D1 code reused); one refrigerant mass matrix for both
+components from the Jacobian of all the conserved quantities in all the refrigerant states (the
+evaporator inventory depends on h_c, the condenser's desuperheating zone on the discharge enthalpy,
+hence on p_e, the suction state and p_c). The speed's explicit effect on the discharge enthalpy is
+not in the inventory (a speed step: tenths of a gram in the desuperheating zone).
+- Example machine (R290, PI 3.5 K, brine −2.3 °C, water 30 °C), charge 210 g: Te −9.42 °C, Tc 37.41
+  °C, subcooling 2.36 K (emergent), Qe 4.53 kW, Qh 5.90 kW, W 1.48 kW, COP 4.00; the condenser alone
+  with the steady cycle's flows and zero subcooling reproduces its 12.80 bar exactly.
+- Compressor speed 1.0 → 0.8: Te −9.42 → −8.47 °C, Tc 37.41 → 36.09 °C, Qh 5.90 → 4.82 kW, COP 4.00 →
+  4.24, superheat dip to 2.66 K and back, settled in ≈ 300 s; the charge conserved to 10⁻⁶ g over
+  1500 s (31 s of computation with Clapeyron).
+- Tests: rest state from the components' (made consistent by iterating p_c) at their charge; less
+  charge → less subcooling; mass exactly and energy (with the compressor's work) along dx/dt; a
+  speed step conserving the charge. JET clean.
+Next (D2b-2): switching in the closed cycle (floodback × flash gas: the valve with a two-phase
+inlet), a mean void following the flow in the closed cycle; then D2c (start-up, on/off cycling).
