@@ -2661,3 +2661,8 @@ at the dew point (boiling vs vapour ≈ 144 W/m²K, 10–25 ×), which every sha
 to vapour-like values *before* x = 1 (dryout) changes the picture (mean dryout: stabilising).
 Conclusion: the zone-averaged coefficient of the moving-boundary model is adequate for the hunting
 prediction; local variation within the wetted two-phase region is a second-order effect.
+Local BPHE data at our conditions (Longo et al. 2022, R32/R410A, T_sat 10 °C, G 10–39 kg/m²s): the
+coefficient *rises* with quality (the `phi_convective` shape: no effect on the MSS) up to dryout
+inception at x ≈ 0.9–0.95 (earlier at lower mass velocity), then drops steeply. This supports a
+dryout quality ≈ 0.9 at our low mass fluxes (G 4.5–13) — the case the quasi-steady split predicts
+to be stabilising; the moving dryout front itself remains the open question.
