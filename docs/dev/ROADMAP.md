@@ -2654,3 +2654,22 @@ of the two-phase zone is the destabilising storage for the TXV too; the TXV (pro
 lag) is less prone than the PI valve (Kp 0.1: MSS up to 2.5 K with the slip models) and hunts only
 when oversized, at the lowest load and brine temperature. The finite-volume checks (mesh, resolved
 dryout) were done with the PI valve only.
+
+### Mean void at the operating point's mass flux (2026-12-15)
+Prompted by Rasmussen et al. (Wen & Mishra 2018, ch. 4: the charge depends strongly on the void
+fraction; over a wide range evaluate it at the condition): `DynamicEvaporator` evaluates the mean
+void at a fixed `G_void` (the design point, ≈ 9–10 kg/m²s); `mss_map(...; local_void = true)` uses
+the operating point's channel mass flux instead (4.0–13 kg/m²s; Bhagwat–Ghajar). Lower mass flux,
+more slip, more liquid hold-up at part load. Minimum stable setting [K] (B−5 / B0 / B5 / B10):
+
+| | speed 1.0 | 0.75 | 0.5 |
+|---|---|---|---|
+| PI Kp 0.1, fixed G_void | 1.5 – – – | 2.5 2.0 2.0 1.5 | 2.5 2.5 2.5 2.5 |
+| PI Kp 0.1, local G_void | 1.5 – – – | 2.5 **2.5** 2.0 1.5 | 2.5 2.5 2.5 2.5 |
+| TXV ×2, fixed G_void (static SH) | – – – – | – – – – | 1.0 – – – |
+| TXV ×2, local G_void | – – – – | – – – – | **1.5 1.0 1.0** – |
+
+The part-load hunting region grows (for the TXV from one point to three at 50 % speed): the
+load dependence of the hold-up reinforces the low-load trend (and the user's TXV rig observation).
+A modest correction; for the system model the mean void should follow the mass flux (a
+time-varying mean void, or at least per operating point) — a candidate library change.

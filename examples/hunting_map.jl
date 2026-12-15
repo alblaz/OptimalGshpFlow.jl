@@ -28,9 +28,14 @@ pi_mss(r; SH_set = 3.5, Kp = 0.05, line = MSSLine(θmin = 3.0, θmax = 5.0, Qmin
        name = "PI $(SH_set) K, MSS line") =
     (name = name, valve = () -> eev(r; SH_set = SH_set, Kp = Kp), outlet = MistOutlet(line; k = k), delay = SuctionLine())
 
+# the reference mass flux of the mean void (`G_void`): the design point's, or (`G_VOID[]` set by
+# `mss_map(...; local_void = true)`) the operating point's (the mean void follows the operating
+# condition: Rasmussen et al. in Wen & Mishra 2018, ch. 4)
+const G_VOID = Ref{Union{Nothing, Float64}}(nothing)
 _cfg_loop(r, ref, cfg, Ts_in, speed) =
     evaporator_loop(r, ref; valve = cfg.valve(), delay = cfg.delay, outlet = cfg.outlet, Ts_in = Ts_in, speed = speed,
-                    x_dryout = get(cfg, :x_dryout, 1.0), cooper = get(cfg, :cooper, 1.5), void = get(cfg, :void, BhagwatGhajar()))
+                    x_dryout = get(cfg, :x_dryout, 1.0), cooper = get(cfg, :cooper, 1.5), void = get(cfg, :void, BhagwatGhajar()),
+                    G_void = something(G_VOID[], OptimalGshpFlow.channel_mass_flux(PHX, ref.m)))
 
 # steady state at (Ts, speed) by continuation from (Ts0, speed0) at x0, in steps of ≤ 0.1 speed, ≤ 1.5 K
 function continue_to(r, ref, cfg, x0, (Ts0, sp0), (Ts, sp))
@@ -185,7 +190,8 @@ The MSS line of `family` over the standard operating points: one [`mss_point`](@
 inlet, speed), by continuation from the reference point; a line per point (and per setting) in `log`.
 NaN MSS: stable down to the lowest setting.
 """
-function mss_map(r, ref, family; Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS, settings = 6.0:-0.5:0.5, log = nothing, kw...)
+function mss_map(r, ref, family; Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS, settings = 6.0:-0.5:0.5, log = nothing,
+                 local_void = false, kw...)
     say(s) = (println(s); log === nothing || open(io -> println(io, s), log, "a"))
     c0 = family.cfg(first(settings))
     # the reference point at `s0`, then the setting stepped to the first one
@@ -200,7 +206,14 @@ function mss_map(r, ref, family; Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS, s
     for sp in speeds, T in Ts
         try
             t0 = time()
+            G_VOID[] = nothing
             x = continue_to(r, ref, c0, x, at, (T, sp)); at = (T, sp)
+            if local_void                  # the mean void at the operating point's mass flux (two passes)
+                for _ in 1:2
+                    G_VOID[] = OptimalGshpFlow.channel_mass_flux(PHX, loop_state(_cfg_loop(r, ref, c0, t -> T, t -> sp), x, 0.0).m_out)
+                    x = steady_state(_cfg_loop(r, ref, c0, t -> T, t -> sp), x)
+                end
+            end
             p = mss_point(r, ref, family, T, sp, x; settings, kw...)
             x = p.x
             push!(res, p)
@@ -208,12 +221,14 @@ function mss_map(r, ref, family; Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS, s
                 say(string("    setting ", q.setting, " K: SH ", round(q.SH, digits = 2), " K  Q ", round(q.Q), " W  maxRe ", round(q.re, sigdigits = 2),
                            q.sim ? string("  fluctuation ", round(q.amp, digits = 2), " K") : ""))
             end
-            say(string(rpad(family.name, 22), " B", round(Int, T - 273.15), " speed ", sp, ": Te ", round(p.Te0 - 273.15, digits = 1), " °C  Q ",
+            say(string(rpad(family.name, 22), local_void ? " [G_void " * string(round(something(G_VOID[], NaN), digits = 1)) * "]" : "",
+                       " B", round(Int, T - 273.15), " speed ", sp, ": Te ", round(p.Te0 - 273.15, digits = 1), " °C  Q ",
                        round(p.Q0), " W  MSS ", isnan(p.MSS) ? "< $(last(settings))" : p.MSS, " K (linear ",
                        isnan(p.MSS_lin) ? "< $(last(settings))" : p.MSS_lin, " K)  ", round(time() - t0), " s"))
         catch e
             say(string(rpad(family.name, 22), " B", round(Int, T - 273.15), " speed ", sp, ": failed ", first(sprint(showerror, e), 100)))
         end
     end
+    G_VOID[] = nothing
     return res
 end
