@@ -57,6 +57,14 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     xe, _ = newton_solve((du, x) -> steady_residual!(du, x, Le), [xs[1:5]; xs[6]; 0.0]; tol = 1e-12)
     le = loop_state(Le, xe, 0.0)
     @test isapprox(le.SH, 4.0; atol = 1e-8) && eev.model.y_close < le.y < 1
+    # an undersized valve saturates fully open: the loop rests (anti-windup) with the superheat above
+    # the setpoint; the rest conditions are those of the dynamics
+    eev_s = PIValve(ElectronicValve(r, 2500.0, 273.15, 313.15); SH_set = 4.0)
+    Ls = loop(eev_s, t -> Ts0)
+    xsat, its_s = newton_solve((du, x) -> steady_residual!(du, x, Ls), xe; tol = 1e-10)
+    lsat = loop_state(Ls, xsat, 0.0)
+    dxs = zeros(7); dynamics!(dxs, xsat, Ls, 0.0)
+    @test its_s > 0 && lsat.y > 0.98 && lsat.SH > 4.5 && maximum(abs, dxs[2:end]) < 1e-6
 
     # zone switching: at the boundary (ξ = 1, outlet at the dew point) both configurations agree:
     # conserved quantities, compressor flow, heat
