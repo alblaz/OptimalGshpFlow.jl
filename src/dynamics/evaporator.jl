@@ -133,31 +133,42 @@ function ValveFriction(Δp; Δps = Δp, τv = 1.0, τσ = 0.1, w = 0.05)
 end
 
 """
-    BulbTXV(model::ThermostaticValve; τ = 40.0, friction = nothing)
+    BulbTXV(model::ThermostaticValve; τ = 40.0, friction = nothing, stroke = Inf, T_mop = Inf)
 
 Thermostatic valve with its bulb: the flow of `model` ([`valve_mass_flow`](@ref)) at the superheat
 the bulb senses, `T_bulb − T_e`; the bulb temperature follows the evaporator outlet with the time
 constant `τ` [s] (bulb mass and contact with the suction line; typically 20–60 s). State: `T_bulb`;
 with `friction` ([`ValveFriction`](@ref)) also the stem position as a superheat `SH_v`, at which the
-flow is evaluated.
+flow is evaluated. Options (user 2026-12-15, superheat at high evaporating temperature):
+- `stroke`: the largest lift relative to the rated one (the lift (SH − SS)/OS is 1 at the rated
+  capacity): fully open beyond, the superheat then rises with the load;
+- `T_mop` [K]: a MOP (limited) bulb charge: the bulb pressure stops rising at the saturation
+  pressure of `T_mop + SS`, so the valve closes as the evaporating temperature reaches `T_mop`
+  (it caps the evaporating pressure; the superheat rises instead).
 """
 struct BulbTXV{M <: ThermostaticValve, T <: Real, F <: Union{Nothing, ValveFriction}}
     model::M
     τ::T
     friction::F
+    stroke::T                # maximum lift relative to the rated one (Inf: none)
+    T_mop::T                 # MOP charge: evaporating temperature at which the valve closes (Inf: none)
 end
-BulbTXV(model::ThermostaticValve; τ = 40.0, friction::Union{Nothing, ValveFriction} = nothing) =
-    BulbTXV(model, oftype(model.k, τ), friction)
+BulbTXV(model::ThermostaticValve; τ = 40.0, friction::Union{Nothing, ValveFriction} = nothing, stroke = Inf, T_mop = Inf) =
+    BulbTXV(model, oftype(model.k, τ), friction, oftype(model.k, stroke), oftype(model.k, T_mop))
 
 """
-    PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close)
+    PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
+            T_mop = Inf, K_mop = 10.0)
 
 Electronic valve (orifice of `model`) with a PI superheat controller: the opening
 `y = y0 + Kp (e + I/Ti)`, `e = SH_meas − SH_set` [K], clamped smoothly to `[y_min, 1]` with
 back-calculation anti-windup (`dI/dt = e + (y − y_raw)/Kp`); the superheat measured by a sensor
 whose temperature follows the evaporator outlet with the time constant `τs` [s]. `Kp` [1/K], `Ti` [s]:
 assumptions to vary (superheat controllers are PI with adaptive and MSS functions not modelled
-here). States: sensor temperature `T_s`, integral `I` [K s].
+here). States: sensor temperature `T_s`, integral `I` [K s]. Fully open (y = 1) the superheat rises
+above the setpoint (the integrator held by the anti-windup). MOP option (`T_mop` [K], as the MOP
+function of EEV drivers): the upper limit of the opening falls as y_min + (1 − y_min)
+e^(−K_mop (T_e − T_mop)⁺), capping the evaporating temperature ≈ 1/K_mop above `T_mop`.
 """
 struct PIValve{M <: ElectronicValve, T <: Real}
     model::M
@@ -167,9 +178,12 @@ struct PIValve{M <: ElectronicValve, T <: Real}
     τs::T
     y0::T
     y_min::T
+    T_mop::T                 # MOP: evaporating temperature above which the opening is capped (Inf: none)
+    K_mop::T                 # [1/K]
 end
-PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close) =
-    PIValve(model, promote(float.((SH_set, Kp, Ti, τs, y0, y_min))...)...)
+PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
+        T_mop = Inf, K_mop = 10.0) =
+    PIValve(model, promote(float.((SH_set, Kp, Ti, τs, y0, y_min, T_mop, K_mop))...)...)
 
 n_valve_states(::BulbTXV{M, T, Nothing}) where {M, T} = 1
 n_valve_states(::BulbTXV{M, T, <:ValveFriction}) where {M, T} = 3
@@ -604,15 +618,27 @@ end
 
 # valve flow, measured superheat and opening
 function _valve_flow(v::BulbTXV{M, T, Nothing}, s, p, Te, xv) where {M, T}
-    SH = xv[1] - Te
-    return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH), SH_meas = SH, y = oftype(SH, NaN))
+    SH = _txv_signal(v, xv[1], Te)
+    return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, _txv_lift(v, SH)), SH_meas = SH, y = oftype(SH, NaN))
+end
+# the superheat signal of the bulb: with a MOP (limited) charge the bulb pressure stops rising at the
+# saturation pressure of T_mop + SS, so the valve closes as the evaporating temperature reaches T_mop
+# (smooth minimum, width 0.2 K)
+_txv_signal(v::BulbTXV, Tb, Te) =
+    isfinite(v.T_mop) ? (Tb - _smoothplus(Tb - (v.T_mop + v.model.SS), oftype(Tb, 0.2))) - Te : Tb - Te
+# the signal limited by the stroke: the lift (SH − SS)/OS at most `stroke` (rated lift 1)
+function _txv_lift(v::BulbTXV, SH)
+    isfinite(v.stroke) || return SH
+    m = v.model
+    l = (SH - m.SS) / m.OS
+    return m.SS + m.OS * (l - _smoothplus(l - v.stroke, oftype(l, 0.02)))
 end
 # with friction: the flow at the stem position SH_v; the friction band in K at the evaporating pressure
 function _valve_flow(v::BulbTXV{M, T, <:ValveFriction}, s, p, Te, xv) where {M, T}
     r = s.evaporator.refrigerant
-    SH, SHv = xv[1] - Te, xv[2]
+    SH, SHv = _txv_signal(v, xv[1], Te), xv[2]
     dpdT = (h_dew(r, p) - h_bubble(r, p)) / (Te * (1 / ρ_dew(r, p) - 1 / ρ_bubble(r, p)))   # Clausius–Clapeyron
-    return (m = valve_mass_flow(v.model, r, s.pc, p, SHv), SH_meas = SH, y = oftype(SH, NaN), H = v.friction.Δp / dpdT)
+    return (m = valve_mass_flow(v.model, r, s.pc, p, _txv_lift(v, SHv)), SH_meas = SH, y = oftype(SH, NaN), H = v.friction.Δp / dpdT)
 end
 # smooth dead zone of half-width H: zero inside, e − sign(e) H outside (C¹, width w)
 _dead_zone(e, H, w) = _smoothplus(e - H, w) - _smoothplus(-e - H, w)
@@ -623,9 +649,14 @@ _friction_band(v::BulbTXV{M, T, <:ValveFriction}, f) where {M, T} = f.H
 function _valve_flow(v::PIValve, s, p, Te, xv)
     SH = xv[1] - Te
     yr = _pi_raw(v, SH, xv[2])
-    y = _smooth_clamp(yr, v.y_min, one(yr))
+    y = _smooth_clamp(yr, v.y_min, _mop_cap(v, Te, yr))
     return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH, y), SH_meas = SH, y = y, y_raw = yr)
 end
+# the upper limit of the opening: 1, or with a MOP y_min + (1 − y_min) e^(−K_mop (Te − T_mop)⁺): the
+# valve throttles as the evaporating temperature exceeds T_mop (proportional; the superheat integrator
+# is held by the anti-windup); the evaporating temperature settles ≈ 1/K_mop above T_mop
+_mop_cap(v::PIValve, Te, y) =
+    isfinite(v.T_mop) ? v.y_min + (1 - v.y_min) * exp(-v.K_mop * _smoothplus(Te - v.T_mop, oftype(Te, 0.1))) : one(y)
 _pi_raw(v::PIValve, SH, I) = v.y0 + v.Kp * (SH - v.SH_set + I / v.Ti)
 # smooth clamp to [a, b] (smooth max and min, width 1 % of the range): C¹, for the ODE solver
 function _smooth_clamp(y, a, b)

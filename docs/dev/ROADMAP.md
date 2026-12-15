@@ -2757,3 +2757,23 @@ no stepper rate or sensor noise: not a usable region). Ti 60 s, τs 10 s:
   adaptive control since 1987, Sporlan "Auto"); an explicit schedule on compressor speed is
   natural for heat-pump makers who write the unit controller (feed-forward/scheduling in Will et
   al. 2025, Rasmussen & Alleyne 2010).
+
+### Valve limits: saturation and MOP (2026-12-15, `feature/valve-limits`)
+Question (user, from manufacturers): why is the superheat larger at high evaporating temperature?
+Model sweep (R290, pc 12.8 bar, full speed, PI 3.5 K, valve sized at the design point): the opening
+rises 0.39 → 0.92 from B−5 to B20 (mass flow ×1.95, valve Δp ×0.69: opening ∝ ṁ/√(ρΔp) ×2.3); at
+B25 fully open. TXV ×1: superheat 6.3 → 8.3 K from B−5 to B25 (proportional droop, no limit).
+Causes: (1) EEV fully open (starved evaporator), (2) TXV droop, (3) MOP and load-dependent setpoints
+in the drivers.
+- Fix: the PI valve's rest condition is the integrator rate with back-calculation,
+  e + (y − y_raw)/Kp = 0, not SH = setpoint: a valve limited (fully open, closed, MOP) now has a
+  steady state with the superheat off the setpoint (test first: an undersized valve). The smooth
+  clamp of the opening now has exponential tails (the algebraic smooth plus left ≈ 1 mK of
+  superheat offset at rest through the anti-windup term).
+- Options: `PIValve(...; T_mop, K_mop = 10)`: the opening capped as y_min + (1 − y_min)
+  e^(−K_mop (Te − T_mop)⁺) (Te held ≈ 0.1–0.2 K above T_mop; superheat rises above the setpoint);
+  `BulbTXV(...; stroke, T_mop)`: the lift (SH − SS)/OS at most `stroke` (rated lift 1), and a MOP
+  bulb charge (the bulb pressure capped at p_sat(T_mop + SS): the valve closes as Te reaches T_mop;
+  carrying the load, Te settles below T_mop by the opening-superheat share, ≈ OS × lift).
+  Defaults Inf: the previous models. Tests: stroke (superheat +), TXV MOP (Te below T_mop), EEV MOP
+  (Te just above T_mop, SH above the setpoint, at rest). JET clean.
