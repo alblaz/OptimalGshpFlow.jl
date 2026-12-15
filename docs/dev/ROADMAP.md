@@ -2890,3 +2890,14 @@ out (ζ₂ 0.74 → 0.14): a condenser configuration without a condensation zone
 liquid) that is not modelled; the integration stops at t ≈ 60.9 s. With δ = 10⁻³ and no return
 hysteresis the evaporator chattered between configurations (sliding along x_out = 1). An instant
 8 K drop of the brine is an extreme case (9 % liquid at the compressor).
+Option 3 (user): a clean stop when the condenser's condensation zone vanishes (`simulate` warns and
+terminates; −8 K step: stops at 60.9 s), return hysteresis for the condenser too (back to subcooled
+at x = −δ). Realistic disturbance, brine −3 K step: the evaporator alone (fixed p_c) also floods
+for 17 s (61–78 s) and recovers — the fast pressure and the slow temperature sensor: Te falls 1.3 K
+in 0.5 s, the measured superheat rises (4.8 K against 0.5 K true), the PI opens the valve (a
+known overfeeding mechanism of EEV superheat control). In the closed cycle the same event goes
+further: flash gas reaches the valve (x_c 0.09), the valve chokes (13 g/s against 18 g/s at the
+compressor) while the evaporator floods deeper (suction quality 0.85 at 63 s), and the integration
+fails at 63.2 s in the flooded / two-phase-outlet configuration (steps collapse; the Jacobian of the
+rates in the condenser's ζ₁ ≈ 10¹⁹). Open: the robustness of the coupled configurations (a
+near-singular mass matrix there, or deep floodback beyond the model's assumptions).

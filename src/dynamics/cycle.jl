@@ -339,21 +339,28 @@ dynamics!(dx, x, w::SwitchedLoop{<:HeatPumpLoop}, t) = dynamics!(dx, x, w.loop, 
 """
     switch_conditions(s::HeatPumpLoop, x, mode, δ) -> (evaporator, condenser)
 
-The zero crossings (upwards) that end each component's configuration (see [`switch_condition`](@ref)).
+The zero crossings (upwards) that end each component's configuration (see [`switch_condition`](@ref));
+the condenser's also when its condensation zone falls to `δ` (not a configuration of the model:
+`simulate` stops there with a warning).
 """
 function switch_conditions(s::HeatPumpLoop, x, mode::CycleMode, δ)
     ic = _ic(s)
     ev = _evaporator_view(s, x[ic], x[ic + 3])
     # hysteresis on both sides at the evaporator outlet: back from flooded only once the outlet is
-    # superheated by δ (in quality), not at x = 1 (the circuit can slide along the boundary: the valve
+    # superheated by δ (in quality), not at x = 1 (likewise the condenser: back to subcooled at x = −δ) (the circuit can slide along the boundary: the valve
     # over-feeding while the condenser drains, the outlet held at saturation)
     ge = switch_condition(ev, view(x, 1:(ic - 1)), mode.evaporator, δ) - (mode.evaporator === Flooded ? δ : zero(δ))
-    return (ge, _cond_switch_condition(s.condenser, view(x, ic:length(x)), mode.condenser, δ))
+    # the condenser: its own switch, or its condensation zone vanishing (vapour on subcooled liquid,
+    # e.g. wet compression after a severe floodback: a configuration not modelled, the integration stops)
+    gc = _cond_switch_condition(s.condenser, view(x, ic:length(x)), mode.condenser, δ) - (mode.condenser === TwoPhaseOutlet ? δ : zero(δ))
+    gv = mode.condenser === Subcooled ? δ - x[ic + 2] : x[ic + 1] - (1 - δ)
+    return (ge, max(gc, gv))
 end
 """
     switch_mode!(x, s::HeatPumpLoop, mode, δ, which) -> new mode
 
-Map the state at a switch of the component `which` (1: evaporator, 2: condenser).
+Map the state at a switch of the component `which` (1: evaporator, 2: condenser); `nothing` when the
+condenser's condensation zone vanished (no configuration to switch to).
 """
 function switch_mode!(x, s::HeatPumpLoop, mode::CycleMode, δ, which::Int)
     ic = _ic(s)
@@ -361,5 +368,7 @@ function switch_mode!(x, s::HeatPumpLoop, mode::CycleMode, δ, which::Int)
         ev = _evaporator_view(s, x[ic], x[ic + 3])
         return CycleMode(switch_mode!(view(x, 1:(ic - 1)), ev, mode.evaporator, δ), mode.condenser)
     end
+    ζ2 = mode.condenser === Subcooled ? x[ic + 2] : 1 - x[ic + 1]
+    ζ2 <= 2δ && return nothing
     return CycleMode(mode.evaporator, _cond_switch_mode!(view(x, ic:length(x)), s.condenser, mode.condenser, δ))
 end

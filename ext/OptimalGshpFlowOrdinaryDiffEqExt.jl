@@ -3,7 +3,7 @@ module OptimalGshpFlowOrdinaryDiffEqExt
 using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!, CondenserLoop,
                         initial_mode, HeatPumpLoop, switch_conditions
 import OptimalGshpFlow: simulate
-using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback, VectorContinuousCallback
+using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback, VectorContinuousCallback, terminate!
 
 # `u_modified!` is deprecated in recent SciMLBase (`derivative_discontinuity!`), absent in old ones
 const _modified! = isdefined(OrdinaryDiffEqRosenbrock, :derivative_discontinuity!) ?
@@ -46,7 +46,13 @@ end
 function _cycle_switch!(integ, which)
     w = integ.p
     for k in _events(which)
-        w.mode[] = switch_mode!(integ.u, w.loop, w.mode[], w.δ, k)
+        m = switch_mode!(integ.u, w.loop, w.mode[], w.δ, k)
+        if m === nothing
+            @warn "simulate: the condenser's condensation zone vanished at t = $(integ.t) s (vapour on subcooled liquid, not modelled); stopping"
+            terminate!(integ)
+            return nothing
+        end
+        w.mode[] = m
     end
     push!(w.switches, (integ.t, w.mode[]))
     _modified!(integ, true)
