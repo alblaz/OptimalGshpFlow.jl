@@ -2826,3 +2826,28 @@ mean flux lies between inlet and outlet flow, so w ≈ 0.5 is plausible. **The v
 is therefore a first-order uncertainty of the predicted MSS, next to the static hold-up**: the
 fixed-void maps are the conservative (pessimistic) end. A measurement that separates them: the
 superheat response to a valve step at part load (damping of the first overshoot).
+
+### D2a: dynamic condenser (2026-12-15, `feature/dynamic-condenser`)
+`src/dynamics/condenser.jl`: `DynamicCondenser` (moving boundary, three zones: desuperheating,
+condensation, subcooling; pure fluid, no refrigerant Δp), `CondenserLoop` (inputs ṁ_in, h_in and its
+rate, ṁ_out, water inlet, as functions of time), `CondenserMode` (`Subcooled`, `TwoPhaseOutlet`:
+no subcooling zone, flash gas to the valve), `dynamics!`, `loop_state`, `steady_residual!` (with the
+charge `M` or the outlet enthalpy `h_out`), `switch_condition`, `switch_mode!`, `simulate` (the
+switching integrator of the evaporator, `SwitchedLoop` now generic in loop and mode). States
+(p, ζ₁, ζ₂, h_out, Tw₁…₃); conserved quantities per zone with the interface flows eliminated
+(Rasmussen et al. in Wen & Mishra 2018, Eqs. 4.8–4.16); zone 1 at the mean of discharge and dew
+enthalpy (the inlet-enthalpy column times `dh_in`), zone 2 at the mean void over x 1 → 0 (or x_out →
+1), zone 3 incompressible at the saturated-liquid density. Water quasi-steady, counter-flow, the
+steady `Condenser`'s ε-NTU per zone (LongoJH, Wanniarachchi vapour/liquid, water at the zone mean)
+split at the wall.
+- At rest the steady `Condenser` equations hold exactly (residuals ≤ 4e-5 W of 5.9 kW at the
+  reference point, 2 K subcooling: p 12.90 bar, Q 5.9 kW, charge 180 g, R290 example machine).
+- Conservation exact along the trajectory in both configurations (tests with a rising discharge
+  enthalpy); across the switches O(δ) (0.1–0.4 g of 180 g at δ = 10⁻³).
+- Drain–refill (outflow +5 % for 120 s, then −5 %): the subcooling zone disappears after 13 s, the
+  outlet quality rises to 0.63 and the pressure falls to 11.5 bar (the condenser lost ≈ 100 g), back
+  to subcooled at 237 s and to the initial state.
+- Not covered: a fully drained condenser (superheated outlet), blends (glide), the water loop's own
+  dynamics. JET clean; tests ≈ 20 s.
+Next: D2b, the closed cycle (evaporator loop + compressor + condenser; the valve inlet from the
+condenser outlet, flash gas included; total charge conserved, subcooling emergent).

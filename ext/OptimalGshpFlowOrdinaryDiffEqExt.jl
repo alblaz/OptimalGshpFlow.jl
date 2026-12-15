@@ -1,6 +1,7 @@
 module OptimalGshpFlowOrdinaryDiffEqExt
 
-using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!
+using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!, CondenserLoop,
+                        initial_mode
 import OptimalGshpFlow: simulate
 using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback
 
@@ -12,7 +13,7 @@ const _modified! = isdefined(OrdinaryDiffEqRosenbrock, :derivative_discontinuity
 # few (6–7) and ForwardDiff through the mass matrix (itself a ForwardDiff Jacobian into Clapeyron)
 # would nest dual numbers, at a large compile cost. The configuration switches at the upward zero
 # crossings of `switch_condition` (the state mapped by `switch_mode!`)
-function simulate(s::EvaporatorValveLoop, x0, tspan; mode::EvaporatorMode = TwoZone, δ = 1e-3,
+function simulate(s::Union{EvaporatorValveLoop, CondenserLoop}, x0, tspan; mode = initial_mode(s), δ = 1e-3,
                   alg = Rodas5P(autodiff = AutoFiniteDiff()), kwargs...)
     w = SwitchedLoop(s, mode; δ = δ)
     prob = ODEProblem(dynamics!, collect(float.(x0)), float.(tspan), w)
