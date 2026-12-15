@@ -2901,3 +2901,25 @@ compressor) while the evaporator floods deeper (suction quality 0.85 at 63 s), a
 fails at 63.2 s in the flooded / two-phase-outlet configuration (steps collapse; the Jacobian of the
 rates in the condenser's ζ₁ ≈ 10¹⁹). Open: the robustness of the coupled configurations (a
 near-singular mass matrix there, or deep floodback beyond the model's assumptions).
+Then (user: option 2, then 1):
+- **Pressure-signal filter** (`PIValve(...; τp)`, a third valve state `Te_f`): the evaporator loop
+  alone, brine −3 K step: τp none → one floodback (17 s), measured superheat peak 5.1 K, opening 0.51;
+  τp 5 s → two floodbacks; τp 10–20 s → a sustained floodback cycle every ≈ 27 s (hunting): the filter
+  lags the pressure path, itself part of the loop. Not a remedy: the floodback after an instant
+  step comes from the plant (capacity falls at once, the valve keeps feeding liquid, more with the
+  larger Δp) faster than any superheat feedback through a 10 s sensor. The option stays (off by
+  default), documented.
+- **Realistic disturbances**: the same 3 K as a ramp — evaporator alone: 300 s or 60 s no switch
+  (SH 3.2–3.5 / 1.7–3.8 K), 20 s floods; closed cycle: 300 s and 60 s no switch, SH 3.2–3.5 / 1.8–3.8
+  K, subcooling 1.9–3.0 K, the charge drifting < 10⁻⁴ g; end Te −12.1 °C, Tc 37.0 °C, Qh 5.49 kW,
+  COP 3.77. Borehole brine does not change in seconds: the closed cycle runs the realistic cases.
+- **Diagnosis of the instant-step failures**: the configuration's mass matrix stays well conditioned
+  (scaled σ_min/σ_max 0.08 → 0.03); the failures come from the compressor: below a suction quality
+  ≈ 0.9 wet compression brings the discharge below the dew point (−3 K step: discharge superheat 1.6
+  → −0.9 → −13.9 K between 62.8 and 63.2 s), the desuperheating zone cannot exist and its heat flow
+  turns negative (−8 K step: the same wet compression first squeezed out the condensation zone).
+  Beyond the quasi-steady compressor's range (10–15 % liquid at suction, a real unit's protection
+  would trip): `simulate` now stops with a warning when the discharge reaches the dew point too
+  (−3 K step: at 62.8 s).
+Limits recorded: a two-phase discharge and a condenser without a condensation zone are not modelled;
+deep floodback needs a compressor model with liquid ingestion if it is to be followed.

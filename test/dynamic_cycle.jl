@@ -40,6 +40,9 @@
     @test maximum(abs, dx[2:end]) < 1e-6 && abs(dx[1]) < 1e-2
     ls = loop_state(HP, x0, 0.0)
     @test isapprox(ls.ΔTsub, 2.0; atol = 0.1) && isapprox(ls.Q_h, ls.evaporator.Qr1 + ls.evaporator.Qr2 + ls.m_comp * (ls.h_dis - x0[3]); rtol = 1e-6)
+    # at rest in the normal configuration no switch is near: both conditions negative
+    g = switch_conditions(HP, x0, CycleMode(TwoZone, Subcooled), 1e-2)
+    @test g[1] < 0 && g[2] < 0
     # less charge: the subcooling falls (the circuit's rest state at the new charge)
     xm, itm = newton_solve((du, x) -> steady_residual!(du, x, HP; M = M0 - 0.005), x0; tol = 1e-10)
     @test itm > 0 && 0 < loop_state(HP, xm, 0.0).ΔTsub < ls.ΔTsub

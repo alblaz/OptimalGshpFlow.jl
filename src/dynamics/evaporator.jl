@@ -166,7 +166,7 @@ BulbTXV(model::ThermostaticValve; τ = 40.0, friction::Union{Nothing, ValveFrict
 
 """
     PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
-            T_mop = Inf, K_mop = 10.0)
+            T_mop = Inf, K_mop = 10.0, τp = nothing)
 
 Electronic valve (orifice of `model`) with a PI superheat controller: the opening
 `y = y0 + Kp (e + I/Ti)`, `e = SH_meas − SH_set` [K], clamped smoothly to `[y_min, 1]` with
@@ -177,8 +177,15 @@ here). States: sensor temperature `T_s`, integral `I` [K s]. Fully open (y = 1) 
 above the setpoint (the integrator held by the anti-windup). MOP option (`T_mop` [K], as the MOP
 function of EEV drivers): the upper limit of the opening falls as y_min + (1 − y_min)
 e^(−K_mop (T_e − T_mop)⁺), capping the evaporating temperature ≈ 1/K_mop above `T_mop`.
+Pressure-signal filter (`τp` [s], user 2026-12-15): the evaporating temperature in the measured
+superheat lagged with the time constant `τp` (state `Te_f`), as a filtered pressure transducer or a
+temperature–temperature measurement (the inlet sensor lagging like the outlet one); with the fast
+pressure and the slow temperature sensor (`τp = nothing`) a drop of the evaporating pressure reads
+as a rise of the superheat and the controller over-feeds the evaporator (floodback after a brine
+drop, docs/dev/ROADMAP.md); `τp` ≈ the outlet sensor's lag (`τs` plus the suction line's) matches
+the two signals.
 """
-struct PIValve{M <: ElectronicValve, T <: Real}
+struct PIValve{M <: ElectronicValve, T <: Real, P <: Union{Nothing, Real}}
     model::M
     SH_set::T
     Kp::T
@@ -188,14 +195,18 @@ struct PIValve{M <: ElectronicValve, T <: Real}
     y_min::T
     T_mop::T                 # MOP: evaporating temperature above which the opening is capped (Inf: none)
     K_mop::T                 # [1/K]
+    τp::P                    # pressure-signal filter [s] (nothing: none)
 end
-PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
-        T_mop = Inf, K_mop = 10.0) =
-    PIValve(model, promote(float.((SH_set, Kp, Ti, τs, y0, y_min, T_mop, K_mop))...)...)
+function PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
+                 T_mop = Inf, K_mop = 10.0, τp = nothing)
+    v = promote(float.((SH_set, Kp, Ti, τs, y0, y_min, T_mop, K_mop))...)
+    return PIValve(model, v..., τp === nothing ? nothing : oftype(v[1], τp))
+end
 
 n_valve_states(::BulbTXV{M, T, Nothing}) where {M, T} = 1
 n_valve_states(::BulbTXV{M, T, <:ValveFriction}) where {M, T} = 3
-n_valve_states(::PIValve) = 2
+n_valve_states(::PIValve{M, T, Nothing}) where {M, T} = 2
+n_valve_states(::PIValve{M, T, <:Real}) where {M, T} = 3
 
 """
     EvaporatorMode: `TwoZone` (two-phase and superheat zones), `Flooded` (two-phase outlet)
@@ -401,7 +412,7 @@ function _path_rates!(dx, l::SuctionLine{N}, s, x, ls, p) where {N}
     return nothing
 end
 _valve_state_names(v::BulbTXV) = n_valve_states(v) == 1 ? (:T_bulb,) : (:T_bulb, :SH_v, :σ)
-_valve_state_names(::PIValve) = (:T_s, :I)
+_valve_state_names(v::PIValve) = v.τp === nothing ? (:T_s, :I) : (:T_s, :I, :Te_f)
 
 # Cooper × 1.5 (as `evaporator_uvalue_twophase`) is h = c q^0.67: the constant c
 _cooper_c(r, p, C = 1.5) = C * 55 * (p / critical_pressure(r))^0.12 / ((-log10(p / critical_pressure(r)))^0.55 *
@@ -675,11 +686,14 @@ friction_band(s::EvaporatorValveLoop, x, t = 0.0) = _friction_band(s.valve, loop
 _friction_band(v, f) = 0.0
 _friction_band(v::BulbTXV{M, T, <:ValveFriction}, f) where {M, T} = f.H
 function _valve_flow(v::PIValve, s, p, Te, xv)
-    SH = xv[1] - Te
+    SH = xv[1] - _measured_Te(v, Te, xv)
     yr = _pi_raw(v, SH, xv[2])
     y = _smooth_clamp(yr, v.y_min, _mop_cap(v, Te, yr))
-    return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH, y), SH_meas = SH, y = y, y_raw = yr)
+    return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH, y), SH_meas = SH, y = y, y_raw = yr, Te = Te + zero(SH))
 end
+# the evaporating temperature in the measured superheat: instantaneous, or filtered (state Te_f)
+_measured_Te(v::PIValve{M, T, Nothing}, Te, xv) where {M, T} = Te
+_measured_Te(v::PIValve{M, T, <:Real}, Te, xv) where {M, T} = xv[3]
 # the upper limit of the opening: 1, or with a MOP y_min + (1 − y_min) e^(−K_mop (Te − T_mop)⁺): the
 # valve throttles as the evaporating temperature exceeds T_mop (proportional; the superheat integrator
 # is held by the anti-windup); the evaporating temperature settles ≈ 1/K_mop above T_mop
@@ -713,6 +727,7 @@ end
 function _valve_rates!(dx, v::PIValve, Tout, f, xv)
     dx[1] = (Tout - xv[1]) / v.τs
     dx[2] = (f.SH_meas - v.SH_set) + (f.y - f.y_raw) / v.Kp
+    v.τp === nothing || (dx[3] = (f.Te - xv[3]) / v.τp)
     return nothing
 end
 
@@ -1016,7 +1031,12 @@ _valve_rest!(r, v::BulbTXV{M, T, <:ValveFriction}, ls, xv) where {M, T} =
     (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - xv[2]; r[3] = xv[3]; nothing)
 # the integrator at rest: e + (y − y_raw)/Kp = 0 (SH = setpoint unless the opening is limited: fully
 # open, closed, or by the MOP, then the superheat departs from it)
-_valve_rest!(r, v::PIValve, ls, xv) = (r[1] = ls.Tsens - xv[1]; r[2] = (ls.SH_meas - v.SH_set) + (ls.f.y - ls.f.y_raw) / v.Kp; nothing)
+function _valve_rest!(r, v::PIValve, ls, xv)
+    r[1] = ls.Tsens - xv[1]
+    r[2] = (ls.SH_meas - v.SH_set) + (ls.f.y - ls.f.y_raw) / v.Kp
+    v.τp === nothing || (r[3] = ls.Te - xv[3])
+    return nothing
+end
 
 """
     simulate(s::EvaporatorValveLoop, x0, tspan; mode = TwoZone, δ = 1e-3, alg, kwargs...)

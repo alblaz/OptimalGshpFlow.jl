@@ -38,7 +38,7 @@ function simulate(s::HeatPumpLoop, x0, tspan; mode = initial_mode(s), δ = 1e-3,
 end
 function _cycle_g!(out, u, t, integ)
     w = integ.p
-    g = switch_conditions(w.loop, u, w.mode[], w.δ)
+    g = switch_conditions(w.loop, u, w.mode[], w.δ, t)
     out[1], out[2] = g[1], g[2]
     return nothing
 end
@@ -46,9 +46,9 @@ end
 function _cycle_switch!(integ, which)
     w = integ.p
     for k in _events(which)
-        m = switch_mode!(integ.u, w.loop, w.mode[], w.δ, k)
+        m = switch_mode!(integ.u, w.loop, w.mode[], w.δ, k, integ.t)
         if m === nothing
-            @warn "simulate: the condenser's condensation zone vanished at t = $(integ.t) s (vapour on subcooled liquid, not modelled); stopping"
+            @warn "simulate: at t = $(integ.t) s the condenser left the modelled configurations (its condensation zone vanished, or a wet discharge after a deep floodback); stopping"
             terminate!(integ)
             return nothing
         end

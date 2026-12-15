@@ -337,13 +337,14 @@ SwitchedLoop(loop::HeatPumpLoop, mode::CycleMode = NORMAL; δ = 1e-3) =
 dynamics!(dx, x, w::SwitchedLoop{<:HeatPumpLoop}, t) = dynamics!(dx, x, w.loop, t, w.mode[])
 
 """
-    switch_conditions(s::HeatPumpLoop, x, mode, δ) -> (evaporator, condenser)
+    switch_conditions(s::HeatPumpLoop, x, mode, δ, t = 0.0) -> (evaporator, condenser)
 
 The zero crossings (upwards) that end each component's configuration (see [`switch_condition`](@ref));
-the condenser's also when its condensation zone falls to `δ` (not a configuration of the model:
-`simulate` stops there with a warning).
+the condenser's also when its condensation zone falls to `δ` or the discharge reaches the dew point
+(wet compression after a deep floodback: the desuperheating zone vanishes): not configurations of
+the model, `simulate` stops there with a warning.
 """
-function switch_conditions(s::HeatPumpLoop, x, mode::CycleMode, δ)
+function switch_conditions(s::HeatPumpLoop, x, mode::CycleMode, δ, t = 0.0)
     ic = _ic(s)
     ev = _evaporator_view(s, x[ic], x[ic + 3])
     # hysteresis on both sides at the evaporator outlet: back from flooded only once the outlet is
@@ -354,7 +355,7 @@ function switch_conditions(s::HeatPumpLoop, x, mode::CycleMode, δ)
     # e.g. wet compression after a severe floodback: a configuration not modelled, the integration stops)
     gc = _cond_switch_condition(s.condenser, view(x, ic:length(x)), mode.condenser, δ) - (mode.condenser === TwoPhaseOutlet ? δ : zero(δ))
     gv = mode.condenser === Subcooled ? δ - x[ic + 2] : x[ic + 1] - (1 - δ)
-    return (ge, max(gc, gv))
+    return (ge, max(gc, gv, _wet_discharge(s, x, mode, δ, t)))
 end
 """
     switch_mode!(x, s::HeatPumpLoop, mode, δ, which) -> new mode
@@ -362,13 +363,23 @@ end
 Map the state at a switch of the component `which` (1: evaporator, 2: condenser); `nothing` when the
 condenser's condensation zone vanished (no configuration to switch to).
 """
-function switch_mode!(x, s::HeatPumpLoop, mode::CycleMode, δ, which::Int)
+# the discharge within δ (in quality) of the dew point: > 0
+function _wet_discharge(s::HeatPumpLoop, x, mode::CycleMode, δ, t)
+    ic = _ic(s)
+    ev = _evaporator_view(s, x[ic], x[ic + 3])
+    h_dis = _compressor(s, x[1], x[_ih(ev)], x[ic], t, mode.evaporator === Flooded).h_dis
+    r = s.condenser.refrigerant
+    hd, hl = h_dew(r, x[ic]), h_bubble(r, x[ic])
+    return (hd - h_dis) / (hd - hl) + δ
+end
+
+function switch_mode!(x, s::HeatPumpLoop, mode::CycleMode, δ, which::Int, t = 0.0)
     ic = _ic(s)
     if which == 1
         ev = _evaporator_view(s, x[ic], x[ic + 3])
         return CycleMode(switch_mode!(view(x, 1:(ic - 1)), ev, mode.evaporator, δ), mode.condenser)
     end
     ζ2 = mode.condenser === Subcooled ? x[ic + 2] : 1 - x[ic + 1]
-    ζ2 <= 2δ && return nothing
+    (ζ2 <= 2δ || _wet_discharge(s, x, mode, δ, t) >= 0) && return nothing
     return CycleMode(mode.evaporator, _cond_switch_mode!(view(x, ic:length(x)), s.condenser, mode.condenser, δ))
 end

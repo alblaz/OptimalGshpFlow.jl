@@ -71,7 +71,7 @@ function _x_ref(loop, ref)
 end
 _initial_state(v::BulbTXV, loop, ref) =
     OptimalGshpFlow.n_valve_states(v) == 1 ? [_x_ref(loop, ref); ref.T_suc] : [_x_ref(loop, ref); ref.T_suc; ref.T_suc - ref.Te; 0.0]
-_initial_state(v::PIValve, loop, ref) = [_x_ref(loop, ref); ref.T_suc; 0.0]
+_initial_state(v::PIValve, loop, ref) = v.τp === nothing ? [_x_ref(loop, ref); ref.T_suc; 0.0] : [_x_ref(loop, ref); ref.T_suc; 0.0; ref.Te]
 
 # the loop at rest at time t (NonlinearSolve, Newton with backtracking then TrustRegion)
 function steady_state(loop, x0; t = 0.0)

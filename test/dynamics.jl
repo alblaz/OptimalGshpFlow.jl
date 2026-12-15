@@ -57,6 +57,15 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     xe, _ = newton_solve((du, x) -> steady_residual!(du, x, Le), [xs[1:5]; xs[6]; 0.0]; tol = 1e-12)
     le = loop_state(Le, xe, 0.0)
     @test isapprox(le.SH, 4.0; atol = 1e-8) && eev.model.y_close < le.y < 1
+    # pressure-signal filter: a third valve state (the filtered evaporating temperature), at rest Te
+    eevf = PIValve(ElectronicValve(r, 6000.0, 273.15, 313.15); SH_set = 4.0, τp = 12.0)
+    Lf2 = loop(eevf, t -> Ts0)
+    @test dynamic_state_names(Lf2)[end - 2:end] == (:T_s, :I, :Te_f)
+    xf2, itf2 = newton_solve((du, x) -> steady_residual!(du, x, Lf2), [xe; le.Te]; tol = 1e-12)
+    @test itf2 > 0 && isapprox(xf2[1:7], xe; rtol = 1e-9) && isapprox(xf2[8], le.Te; rtol = 1e-12)
+    xf3 = copy(xf2); xf3[8] += 1.0                                         # the filter lagging: reads 1 K less superheat
+    dxf3 = zeros(8); dynamics!(dxf3, xf3, Lf2, 0.0)
+    @test isapprox(dxf3[8], -1.0 / 12.0; rtol = 1e-9) && isapprox(loop_state(Lf2, xf3, 0.0).SH_meas, le.SH_meas - 1.0; atol = 1e-9)
     # an undersized valve saturates fully open: the loop rests (anti-windup) with the superheat above
     # the setpoint; the rest conditions are those of the dynamics
     eev_s = PIValve(ElectronicValve(r, 1800.0, 273.15, 313.15); SH_set = 4.0)
