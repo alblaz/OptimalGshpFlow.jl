@@ -57,6 +57,35 @@ using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock
     xe, _ = newton_solve((du, x) -> steady_residual!(du, x, Le), [xs[1:5]; xs[6]; 0.0]; tol = 1e-12)
     le = loop_state(Le, xe, 0.0)
     @test isapprox(le.SH, 4.0; atol = 1e-8) && eev.model.y_close < le.y < 1
+    # an undersized valve saturates fully open: the loop rests (anti-windup) with the superheat above
+    # the setpoint; the rest conditions are those of the dynamics
+    eev_s = PIValve(ElectronicValve(r, 1800.0, 273.15, 313.15); SH_set = 4.0)
+    Ls = loop(eev_s, t -> Ts0)
+    xs0 = [xe[1:6]; (1.3 - eev_s.y0) / eev_s.Kp * eev_s.Ti]          # start with the raw opening at 1.3
+    xsat, its_s = newton_solve((du, x) -> steady_residual!(du, x, Ls), xs0; tol = 1e-10)
+    lsat = loop_state(Ls, xsat, 0.0)
+    dxs = zeros(7); dynamics!(dxs, xsat, Ls, 0.0)
+    @test its_s > 0 && lsat.y > 0.98 && lsat.SH > 4.5 && maximum(abs, dxs[2:end]) < 1e-6
+    # valve limits (options): a TXV stroke below the rated lift raises the superheat; a MOP caps the
+    # evaporating temperature (EEV: the opening throttled above T_mop; TXV MOP charge: the valve closes
+    # at T_mop, carrying the load below it by the opening superheat)
+    mt = txv.model
+    lift = (ls.SH - mt.SS) / mt.OS
+    Lk = loop(BulbTXV(mt; τ = 30.0, stroke = 0.9 * lift), t -> Ts0)
+    xk, itk = newton_solve((du, x) -> steady_residual!(du, x, Lk), xs; tol = 1e-10, chunk = C6)
+    @test itk > 0 && loop_state(Lk, xk, 0.0).SH > ls.SH + 1
+    Tm = ls.Te - 2.0
+    Lm = loop(BulbTXV(mt; τ = 30.0, T_mop = Tm), t -> Ts0)
+    xm0 = [PropsSI("P", "T", Tm - 0.1, "Q", 1, "R290"); xs[2:end]]
+    xm, itm = newton_solve((du, x) -> steady_residual!(du, x, Lm), xm0; tol = 1e-10, chunk = C6)
+    lm = loop_state(Lm, xm, 0.0)
+    @test itm > 0 && Tm - mt.OS - 0.5 < lm.Te < Tm && lm.SH > ls.SH
+    Tme = le.Te - 2.0
+    Le2 = loop(PIValve(ElectronicValve(r, 6000.0, 273.15, 313.15); SH_set = 4.0, T_mop = Tme), t -> Ts0)
+    xe2, ite2 = newton_solve((du, x) -> steady_residual!(du, x, Le2), [PropsSI("P", "T", Tme + 0.1, "Q", 1, "R290"); xe[2:end]]; tol = 1e-10)
+    le2 = loop_state(Le2, xe2, 0.0)
+    dxe2 = zeros(7); dynamics!(dxe2, xe2, Le2, 0.0)
+    @test ite2 > 0 && Tme < le2.Te < Tme + 0.5 && le2.SH > 5 && maximum(abs, dxe2[2:end]) < 1e-6
 
     # zone switching: at the boundary (ξ = 1, outlet at the dew point) both configurations agree:
     # conserved quantities, compressor flow, heat
