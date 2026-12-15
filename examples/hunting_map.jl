@@ -118,9 +118,10 @@ pi_setting(r; Kp = 0.05, Ti = 60.0, τs = 10.0, x_dryout = 1.0, cooper = 1.5, vo
     (name = "PI Kp=$(Kp) Ti=$(Ti)" * (x_dryout < 1 ? " x_d=$(x_dryout)" : "") * (void isa BhagwatGhajar ? "" : " $(nameof(typeof(void)))"), s0 = 3.5,
      cfg = SH -> (name = "", valve = () -> eev(r; SH_set = SH, Kp = Kp, Ti = Ti, τs = τs), outlet = NoMist(), delay = SuctionLine(),
                   x_dryout = x_dryout, cooper = cooper, void = void))
-txv_setting(r; scale = 1.0, τ = 20.0, friction = nothing) =
-    (name = "TXV ×$(scale)" * (friction === nothing ? "" : " friction $(friction.Δp / 1e3) kPa"),
-     s0 = 3.0, cfg = SS -> (name = "", valve = () -> scaled_txv(r; scale = scale, τ = τ, SS = SS, friction = friction), outlet = NoMist(), delay = SuctionLine()))
+txv_setting(r; scale = 1.0, τ = 20.0, friction = nothing, void = BhagwatGhajar()) =
+    (name = "TXV ×$(scale)" * (friction === nothing ? "" : " friction $(friction.Δp / 1e3) kPa") * (void isa BhagwatGhajar ? "" : " $(nameof(typeof(void)))"),
+     s0 = 3.0, cfg = SS -> (name = "", valve = () -> scaled_txv(r; scale = scale, τ = τ, SS = SS, friction = friction), outlet = NoMist(), delay = SuctionLine(),
+                            void = void))
 
 const BRINE_POINTS = 273.15 .+ (-5.0, 0.0, 5.0, 10.0)
 const PART_LOAD_SPEEDS = (1.0, 0.75, 0.5)

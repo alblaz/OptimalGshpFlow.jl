@@ -2635,3 +2635,22 @@ the physically appropriate class, so the prediction is robust within it, but a m
 charge (or a plate-specific void correlation) is the calibration point that matters most for the
 absolute MSS. Next: the hold-up as the named uncertainty of the map; the finite-volume dryout fix only
 if the outlet branch is needed.
+
+### Void-model sensitivity for the thermostatic valve (2026-12-15, `feature/txv-void-sensitivity`)
+`txv_setting(r; scale, void)`; TXV ×2 (τ 20 s, the oversized valve that hunts with Bhagwat–Ghajar),
+moving-boundary map (static superheat lowered 6 → 0.5 K, B−5…B10 × speed 1.0/0.75/0.5). Only B−5,
+50 % speed is ever unstable; linear margin there at static superheat 0.5 K (superheat 1.35 K) / the
+minimum stable static superheat:
+
+| void model (two-phase charge) | margin at SS 0.5 K | MSS (static) |
+|---|---|---|
+| Homogeneous (5.6 g) | −0.053 1/s | < 0.5 K |
+| Zivi (12 g) | −0.025 | < 0.5 K |
+| Rouhani–Axelsson (28 g) | +0.0022 | 1.0 K (fluctuation 2.5 K p-p) |
+| Bhagwat–Ghajar (28 g) | +0.0018 | 1.0 K |
+
+All other points stable for every model. Same ordering as the electronic valve: the liquid hold-up
+of the two-phase zone is the destabilising storage for the TXV too; the TXV (proportional, bulb
+lag) is less prone than the PI valve (Kp 0.1: MSS up to 2.5 K with the slip models) and hunts only
+when oversized, at the lowest load and brine temperature. The finite-volume checks (mesh, resolved
+dryout) were done with the PI valve only.
