@@ -958,15 +958,17 @@ end
 The loop with its current configuration (the ODE parameter of [`simulate`](@ref)) and the switches
 made (`switches`: time, new mode); `mode_at(w, t)` the configuration at time `t`, `loop_state(w, x, t)`.
 """
-struct SwitchedLoop{L <: EvaporatorValveLoop}
+struct SwitchedLoop{L, M}
     loop::L
-    mode::Base.RefValue{EvaporatorMode}
-    switches::Vector{Tuple{Float64, EvaporatorMode}}
-    initial::EvaporatorMode
+    mode::Base.RefValue{M}
+    switches::Vector{Tuple{Float64, M}}
+    initial::M
     δ::Float64
 end
 SwitchedLoop(loop::EvaporatorValveLoop, mode::EvaporatorMode = TwoZone; δ = 1e-3) =
     SwitchedLoop(loop, Ref(mode), Tuple{Float64, EvaporatorMode}[], mode, Float64(δ))
+# the configuration a loop starts in by default
+initial_mode(::EvaporatorValveLoop) = TwoZone
 
 "Configuration of a [`SwitchedLoop`](@ref) at time `t` (after the switches up to `t`)."
 function mode_at(w::SwitchedLoop, t)
