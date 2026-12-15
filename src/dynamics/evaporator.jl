@@ -630,9 +630,13 @@ _pi_raw(v::PIValve, SH, I) = v.y0 + v.Kp * (SH - v.SH_set + I / v.Ti)
 # smooth clamp to [a, b] (smooth max and min, width 1 % of the range): C¹, for the ODE solver
 function _smooth_clamp(y, a, b)
     w = (b - a) / 100
-    lo = a + _smoothplus(y - a, w)
-    return b - _smoothplus(b - lo, w)
+    lo = a + _softplus(y - a, w)
+    return b - _softplus(b - lo, w)
 end
+# softplus with exponential tails (w log(1 + e^(y/w))): away from the limits the clamp is the identity
+# to e^(−d/w), so the anti-windup term (y − y_raw)/Kp vanishes there (the algebraic smooth plus left
+# ≈ 1 mK of superheat offset at rest)
+_softplus(y, w) = y > 0 ? y + w * log1p(exp(-y / w)) : w * log1p(exp(y / w))
 
 # valve state derivatives
 _valve_rates!(dx, v::BulbTXV{M, T, Nothing}, Tout, f, xv) where {M, T} = (dx[1] = (Tout - xv[1]) / v.τ; nothing)
@@ -904,7 +908,9 @@ _valve_rest!(r, v::BulbTXV{M, T, Nothing}, ls, xv) where {M, T} = (r[1] = ls.Tse
 # with friction any stem position inside the band is at rest: the centred one
 _valve_rest!(r, v::BulbTXV{M, T, <:ValveFriction}, ls, xv) where {M, T} =
     (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - xv[2]; r[3] = xv[3]; nothing)
-_valve_rest!(r, v::PIValve, ls, xv) = (r[1] = ls.Tsens - xv[1]; r[2] = ls.SH_meas - v.SH_set; nothing)
+# the integrator at rest: e + (y − y_raw)/Kp = 0 (SH = setpoint unless the opening is limited: fully
+# open, closed, or by the MOP, then the superheat departs from it)
+_valve_rest!(r, v::PIValve, ls, xv) = (r[1] = ls.Tsens - xv[1]; r[2] = (ls.SH_meas - v.SH_set) + (ls.f.y - ls.f.y_raw) / v.Kp; nothing)
 
 """
     simulate(s::EvaporatorValveLoop, x0, tspan; mode = TwoZone, δ = 1e-3, alg, kwargs...)
