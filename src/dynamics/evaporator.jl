@@ -41,7 +41,10 @@ data with mist used a Cooper constant of 1.385 instead of 1.5, `cooper`). The sp
 no state of its own; the wetted share follows from the steady quality profile (the mist part
 carries the heat of x_d → 1), the mist part's wall at its local steady state. The inventory is
 unchanged (the mean void over x_in → 1 does not depend on the heat transfer). Dryout in plate
-evaporators is uncertain (docs/dev/hunting-literature.md): a parameter for sensitivity studies.
+evaporators is uncertain (docs/dev/hunting-literature.md): a parameter for sensitivity studies. Use
+it for the steady capacity, not for stability: resolved in space and time (finite volumes,
+examples/distributed_outlet.jl) dryout does not stabilise the superheat loop as this quasi-steady
+split does (docs/dev/ROADMAP.md, 2026-12-15).
 
 Zone switching (user 2026-12-13: floodback, hunting): when the two-phase zone reaches the outlet
 (ξ → 1 − δ) the evaporator becomes *flooded*: one two-phase zone over the whole plate, outlet quality
