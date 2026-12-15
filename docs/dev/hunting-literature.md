@@ -216,6 +216,23 @@ the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `Mi
   lower bound on the discharge superheat), which sidesteps the MSS problem — a design alternative
   for the hunting map.
 
+- **Yang, Pollock & Wen 2015** (Control Eng. Pract. 39, 67–89; gain-scheduled H∞ control of a VCC
+  for electronics cooling, R134a, EEV + variable-speed compressor; overfed evaporator, the outlet
+  two-phase near the critical quality): lumped single-zone heat exchangers plus a state for the
+  **wall temperature at the evaporator end**, whose coefficient drops near dryout,
+  H = c₁ e^{c₂(x_crit − x_out)} (c₁ 2300 W/m²K, c₂ 20, fitted to transition-boiling data): the
+  wall storage at the dryout region is a state — what the quasi-steady split of `DynamicEvaporator`
+  lacks and the finite volumes have (where dryout did not stabilise). Method: Jacobian
+  linearisation on a 4-D grid of operating points, the linear models clustered (by heat load, or
+  better by condenser pressure and end-wall superheat), local robust controllers, scheduled between
+  clusters. Literature review: a fixed linear controller tuned at the design point oscillates away
+  from it (Qi & Deng 2009; Schurt, Hermes & Trofino Neto 2010, household refrigeration with a brine
+  evaporator, who searched the closed-loop stability boundary with brine temperature and flow steps
+  — the procedure of our map); EEV opening → superheat is non-minimum phase (Pollock 2012);
+  gain-scheduled superheat PI (Catano et al. 2013; Rasmussen & Alleyne 2010).
+  Consequence for us: the hunting map is a map of loop gain vs plant gain; a Kp scheduled with the
+  operating point (compressor speed, Te) can keep the MSS low across the map.
+
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
   stable. The missing ingredients are nonlinear: **valve hysteresis/friction** (TXV: bulb–diaphragm–
