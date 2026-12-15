@@ -64,6 +64,7 @@ include("data.jl")                # private data: after the model types it build
 include("components/heatpump.jl")
 include("dynamics/evaporator.jl")      # D1: dynamic evaporator + expansion valve
 include("dynamics/condenser.jl")       # D2a: dynamic condenser
+include("dynamics/cycle.jl")           # D2b: closed-cycle dynamics
 
 # from "pump.jl"
 export Circulator, ConstantEfficiencyPump, CatalogCirculator, GenericCirculator, circulator_power, read_circulator, circulator_eei
@@ -74,7 +75,7 @@ export VoidFraction, Homogeneous, Zivi, RouhaniAxelsson, FallingFilm, BhagwatGha
 export plate_flow, line_flow, port_flow, corrugation_froude
 export DynamicEvaporator, ncells, plate_heat_capacity, BulbTXV, PIValve, ValveFriction, friction_band, SensorDelay, SuctionLine, MSSLine, minimum_stable_superheat, MistOutlet, NoMist, pipe_heat_capacity, sensor_time_constant, EvaporatorValveLoop, dynamic_state_names, dynamics!, steady_residual!, loop_state, simulate,
        EvaporatorMode, TwoZone, Flooded, switch_condition, switch_mode!, SwitchedLoop, mode_at, DynamicCondenser, CondenserLoop, CondenserMode,
-       Subcooled, TwoPhaseOutlet
+       Subcooled, TwoPhaseOutlet, HeatPumpLoop
 export PlatePorts, RefrigerantLine, Piping, OilCharge, CompressorCharge, refrigerant_charge, charge_limits, min_room_area
 export ChargeModel, ChargeBalance, held_charge, with_charge, ntu_counterflow
 

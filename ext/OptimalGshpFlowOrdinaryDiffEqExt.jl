@@ -1,7 +1,7 @@
 module OptimalGshpFlowOrdinaryDiffEqExt
 
 using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!, CondenserLoop,
-                        initial_mode
+                        initial_mode, HeatPumpLoop
 import OptimalGshpFlow: simulate
 using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback
 
@@ -28,5 +28,9 @@ function _switch!(integ)
     _modified!(integ, true)
     return nothing
 end
+
+# the closed circuit (one configuration: no zone switching yet)
+simulate(s::HeatPumpLoop, x0, tspan; alg = Rodas5P(autodiff = AutoFiniteDiff()), kwargs...) =
+    solve(ODEProblem((dx, x, p, t) -> dynamics!(dx, x, p, t), collect(float.(x0)), float.(tspan), s), alg; kwargs...)
 
 end
