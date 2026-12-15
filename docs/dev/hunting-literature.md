@@ -195,6 +195,14 @@ the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `Mi
   the duty is not. Will et al. 2023 (R290 BPHE, IR method): no separate low-α zones visible
   (condenser mode); a method paper, no evaporator dryout result.
 
+- **Amalfi, Thome, Solotych & Kim 2016** (IJHMT 103; R245fa, prototype plate 1 mm pressing depth,
+  β 65°, electrically heated, high-resolution IR; G 10–85 kg/m²s, q 0.2–4.1 kW/m², T_sat 19–35 °C,
+  x 0.05–0.90): quasi-local coefficients 1250–4800 W/m²K, rising with x up to ≈ 0.05–0.1, then
+  falling (≈ half at x 0.2–0.45 for G 15–35); strongly heat-flux dependent at low quality (nucleate
+  boiling), not at high quality; a sudden drop near the outlet port attributed to partial dryout from
+  maldistribution, less with higher mass flux. Notes that averaged data over large quality changes
+  are not useful for local methods.
+
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
   stable. The missing ingredients are nonlinear: **valve hysteresis/friction** (TXV: bulb–diaphragm–
