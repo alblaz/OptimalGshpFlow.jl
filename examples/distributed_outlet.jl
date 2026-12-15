@@ -6,13 +6,15 @@ boundary `DynamicEvaporator` averages the dryout front out (its quasi-steady mis
 the loop, docs/dev/ROADMAP.md), so the plate channel is discretised here into `n` finite volumes.
 
 Model (same plate, brine, valve, compressor and suction line as `examples/dynamic_evaporator.jl`):
-- refrigerant: uniform pressure p (no pressure drop), cell enthalpies h₁ … h_n (upwind: the outlet
-  enthalpy of each cell), homogeneous two-phase density (no slip); per cell
-  mass   V (∂ρ/∂p ṗ + ∂ρ/∂h ḣᵢ) = ṁᵢ₋₁ − ṁᵢ,
-  energy ρ V ḣᵢ − V ṗ = ṁᵢ₋₁ (hᵢ₋₁ − hᵢ) + Qᵢ,
-  the inner flows eliminated from the inlet; ṗ from the compressor flow at the outlet;
-- refrigerant-side coefficient: Cooper × `cooper` boiling (h = c q^0.67 with q = h (T_w − T_e),
-  explicit) up to dryout, the saturated-vapour coefficient (Wanniarachchi) beyond; the change at
+- refrigerant: uniform pressure p (no pressure drop), cell-centred enthalpies h₁ … h_n with upwind
+  faces; cell inventories M(p, h), U(p, h) from the local void fraction of the void model at the
+  cell's quality (vapour beyond the dew point, blended over ±0.5 % of the latent heat); per cell
+  d(V M)/dt = ṁᵢ₋₁ − ṁᵢ and d(V U)/dt = ṁᵢ₋₁ hᵢ₋₁ − ṁᵢ hᵢ + Qᵢ, the inner flows eliminated from the
+  inlet, ṗ from the compressor flow at the outlet. The energy capacity ∂U/∂h − h ∂M/∂h is positive
+  for any void model (well posed; the earlier inventory over each cell's quality interval was not
+  at the dew point);
+- refrigerant-side coefficient: φ(x) × Cooper × `cooper` boiling (h = c q^0.67 with q = h (T_w − T_e),
+  explicit; φ a quality shape, `phi_longo`, `phi_amalfi`, `phi_convective`) up to dryout, the saturated-vapour coefficient (Wanniarachchi) beyond; the change at
   `x_d` over a quality width `w` (smoothstep): the "switch"; with x_d = 1 the switch is at the dew
   point (boiling → vapour), present in any finite-volume evaporator;
 - walls: one temperature per cell; brine: quasi-steady, counter-flow (enters at cell n), ε-NTU per
@@ -32,7 +34,7 @@ using OrdinaryDiffEqRosenbrock: DiscreteCallback, terminate!
 const OG = OptimalGshpFlow
 const ForwardDiff = OG.ForwardDiff
 
-struct FVLoop{R, S, P, W, V, L, C, F1, F2, VD}
+struct FVLoop{R, S, P, W, V, L, C, F1, F2, VD, PH}
     r::R
     sf::S
     phx::P
@@ -54,6 +56,7 @@ struct FVLoop{R, S, P, W, V, L, C, F1, F2, VD}
     y_fixed::Float64         # opening when open loop (Kp = 0)
     void::VD                 # void-fraction model of the cell inventories
     G_void::Float64
+    phi::PH                  # quality shape of the boiling coefficient: h = φ(x) × Cooper
 end
 
 """
@@ -63,11 +66,11 @@ end
 The finite-volume evaporator loop at the reference point of `examples/dynamic_evaporator.jl`.
 """
 function fv_loop(r, ref; n = 20, SH_set = 3.5, Kp = 0.1, Ti = 60.0, τs = 10.0, x_d = 1.0, w = 0.02, cooper = 1.5,
-                 Ts_in = t -> ref.Ts_in, speed = t -> 1.0, y_fixed = 0.6, void = BhagwatGhajar())
+                 Ts_in = t -> ref.Ts_in, speed = t -> 1.0, y_fixed = 0.6, void = BhagwatGhajar(), phi = one)
     v = eev(r; SH_set = SH_set, Kp = Kp, Ti = Ti, τs = τs)
     return FVLoop(r, BRINE_PROPS, PHX, BRINE_HTC, v, SuctionLine(), ref.sc, n, ref.Vs, plate_heat_capacity(PHX),
                   channel_volume(PHX), ref.pc, ref.h_liq, Ts_in, speed, x_d, w, cooper, y_fixed, void,
-                  OG.channel_mass_flux(PHX, ref.m))
+                  OG.channel_mass_flux(PHX, ref.m), phi)
 end
 
 _iTw(F) = F.n + 2
@@ -85,31 +88,28 @@ function _fv_rho_T(r, p, h)
     T = OG.vapour_T_ph(r, p, h)
     return (ρ_pT(r, p, T; phase = :vapor), T)
 end
-# conserved mass and internal energy per volume of a cell between the enthalpies ha (inlet) and hb
-# (outlet), linear in between: two-phase part with the mean void of the void model over its quality
-# interval (as `DynamicEvaporator`), vapour part at its mean enthalpy
-function _fv_cell_MU(F, p, ha, hb)
+# conserved mass and internal energy per volume of a cell at its enthalpy h (cell-centred state): the
+# local void fraction of the void model at the cell's quality (two-phase), the vapour state beyond the
+# dew point, blended over ±δ around it (δ = 0.5 % of the latent heat). The capacity of the energy
+# balance, ∂U/∂h − h ∂M/∂h, is α′(x) [ρv (1 − x) + ρl x] / (hv − hl) > 0 in the two-phase range (for
+# any void model with α′ ≥ 0) and ρ in the vapour: well posed (the inventory over each cell's quality
+# interval, with a cell partly vapour, was not: its capacity could vanish at the dew point)
+function _fv_cell_MU(F, p, h)
     r = F.r
-    lo, hi = min(ha, hb), max(ha, hb)
     hl, hv = h_bubble(r, p), h_dew(r, p)
-    if hi <= hv
-        return _fv_twophase_MU(F, p, (lo - hl) / (hv - hl), (hi - hl) / (hv - hl), hl, hv)
-    elseif lo >= hv
-        return _fv_vapour_MU(r, p, (lo + hi) / 2)
-    end
-    f = (hv - lo) / (hi - lo)                                    # two-phase share of the cell
-    m1, u1 = _fv_twophase_MU(F, p, (lo - hl) / (hv - hl), one(lo), hl, hv)
-    m2, u2 = _fv_vapour_MU(r, p, (hv + hi) / 2)
-    return (f * m1 + (1 - f) * m2, f * u1 + (1 - f) * u2)
+    δ = 0.005 * (hv - hl)
+    h <= hv - δ && return _fv_twophase_MU(F, p, (h - hl) / (hv - hl), hl, hv)
+    h >= hv + δ && return _fv_vapour_MU(r, p, h)
+    s = _smoothstep((h - (hv - δ)) / (2δ))
+    m1, u1 = _fv_twophase_MU(F, p, min((h - hl) / (hv - hl), one(h)), hl, hv)
+    m2, u2 = _fv_vapour_MU(r, p, max(h, hv))
+    return ((1 - s) * m1 + s * m2, (1 - s) * u1 + s * u2)
 end
-function _fv_twophase_MU(F, p, xa, xb, hl, hv)
+function _fv_twophase_MU(F, p, x, hl, hv)
     sat = OG.saturation_props(F.void, F.r, p)
     ρl, ρv = sat[1], sat[2]
-    xb = min(xb, one(xb))
-    xa = min(xa, xb - 1e-6)                                      # a cell at the dew point: a thin interval below it
-    ρ1 = OG.twophase_density(F.void, sat, xa, xb, F.G_void, OG.plate_flow(F.phx, 1))
-    α = (ρl - ρ1) / (ρl - ρv)
-    return (ρ1, α * ρv * hv + (1 - α) * ρl * hl - p)
+    α = OG.void_fraction(F.void, clamp(x, zero(x), one(x)), sat, F.G_void, OG.plate_flow(F.phx, 1))
+    return (α * ρv + (1 - α) * ρl, α * ρv * hv + (1 - α) * ρl * hl - p)
 end
 function _fv_vapour_MU(r, p, h)
     ρ = ρ_pT(r, p, OG.vapour_T_ph(r, p, h); phase = :vapor)
@@ -127,11 +127,11 @@ function fv_state(F::FVLoop, x, t)
     A, Vc, Cwc = phx.A / n, F.V / n, F.Cw / n
     T = promote_type(eltype(x), Float64)
     Tr, Q, Qb = (zeros(T, n) for _ in 1:3)
-    J = Vector{Matrix{T}}(undef, n)                             # ∂(M, U)/∂(p, h_a, h_b) of each cell [per volume]
+    J = Vector{Matrix{T}}(undef, n)                             # ∂(M, U)/∂(p, h) of each cell [per volume]
     for i in 1:n
-        ha, hb = i == 1 ? oftype(x[2], F.h_in) : x[i], x[1 + i]
-        Tr[i] = _fv_rho_T(r, p, hb)[2]
-        J[i] = ForwardDiff.jacobian(z -> collect(_fv_cell_MU(F, z[1], z[2], z[3])), [p, ha, hb])
+        hi = x[1 + i]
+        Tr[i] = _fv_rho_T(r, p, hi)[2]
+        J[i] = ForwardDiff.jacobian(z -> collect(_fv_cell_MU(F, z[1], z[2])), [p, hi])
     end
     sp = F.speed(t)
     c = with_speed(F.comp, sp)
@@ -151,7 +151,7 @@ function fv_state(F::FVLoop, x, t)
         Tb -= Qb[i] / Cb
         xq = (x[1 + i] - hl) / (hv - hl)
         ΔT = OG._smoothplus(Tw - Te, 0.05)
-        hw = (cc * ΔT^0.67)^(1 / 0.33)
+        hw = F.phi(clamp(xq, zero(xq), one(xq))) * (cc * ΔT^0.67)^(1 / 0.33)
         s = _smoothstep((xq - (F.x_d - F.w / 2)) / F.w)
         Q[i] = (hw + s * (hg - hw)) * A * (Tw - Tr[i])
     end
@@ -178,18 +178,18 @@ function fv_rhs!(dx, x, F::FVLoop, t)
     end
     s = fv_state(F, x, t)
     # cell chain for a given ṗ: ḣᵢ from the energy balance, ṁᵢ from the mass balance; ṁ_n(ṗ) linear
-    # cell i: d(V M)/dt = ṁᵢ₋₁ − ṁᵢ, d(V U)/dt = ṁᵢ₋₁ hᵢ₋₁ − ṁᵢ hᵢ + Qᵢ with M, U functions of
-    # (p, hᵢ₋₁, hᵢ): ṁᵢ eliminated, ḣᵢ from the energy balance, ṁᵢ from the mass balance (ḣᵢ₋₁ known)
+    # cell i (cell-centred state hᵢ, upwind faces): d(V M)/dt = ṁᵢ₋₁ − ṁᵢ, d(V U)/dt = ṁᵢ₋₁ hᵢ₋₁ − ṁᵢ hᵢ + Qᵢ
+    # with M, U functions of (p, hᵢ): ṁᵢ eliminated, ḣᵢ from the energy balance, ṁᵢ from the mass balance
     function chain!(pdot, dx)
-        m, hin, hdin = s.m_in, oftype(s.p, F.h_in), zero(s.p)
+        m, hin = s.m_in, oftype(s.p, F.h_in)
         for i in 1:n
             hi = x[1 + i]
-            Mp, Ma, Mb = s.Vc * s.J[i][1, 1], s.Vc * s.J[i][1, 2], s.Vc * s.J[i][1, 3]
-            Up, Ua, Ub = s.Vc * s.J[i][2, 1], s.Vc * s.J[i][2, 2], s.Vc * s.J[i][2, 3]
-            hd = (m * (hin - hi) + s.Q[i] + (hi * Mp - Up) * pdot + (hi * Ma - Ua) * hdin) / (Ub - hi * Mb)
+            Mp, Mh = s.Vc * s.J[i][1, 1], s.Vc * s.J[i][1, 2]
+            Up, Uh = s.Vc * s.J[i][2, 1], s.Vc * s.J[i][2, 2]
+            hd = (m * (hin - hi) + s.Q[i] + (hi * Mp - Up) * pdot) / (Uh - hi * Mh)
             dx === nothing || (dx[1 + i] = hd)
-            m -= Mp * pdot + Ma * hdin + Mb * hd
-            hin, hdin = hi, hd
+            m -= Mp * pdot + Mh * hd
+            hin = hi
         end
         return m
     end
@@ -334,3 +334,17 @@ function fv_remesh(x, n_old, n, h_in)
     Tw = [lin(zc_old, Tw_old, clamp((i - 0.5) / n, zc_old[1], zc_old[end])) for i in 1:n]
     return [x[1]; h; Tw; x[(2n_old + 2):end]]
 end
+
+# quality shapes of the boiling coefficient (multipliers of Cooper), normalised to a mean of 1 over
+# x = 0.2 … 1 (the inlet quality ≈ 0.2–0.25): the steady capacity stays close to Cooper alone
+# - `phi_amalfi`: rising to a peak at x = 0.1, then falling to 40 % of the peak at x = 1 (the local
+#   infrared data of Amalfi et al. 2016, R245fa, plate: rise to x ≈ 0.05–0.1, about half the peak
+#   at x ≈ 0.2–0.45; extrapolated linearly beyond);
+# - `phi_convective`: increasing with quality (the convective term of averaged plate correlations).
+_norm(f) = (xs = range(0.2, 1.0, length = 401); f0 = x -> f(x); m = sum(f0, xs) / length(xs); x -> f0(x) / m)
+const phi_amalfi = _norm(x -> x <= 0.1 ? 0.7 + 3x : 1.0 - 0.6 * (x - 0.1) / 0.9)
+const phi_convective = _norm(x -> 0.6 + 0.8x)
+# the local BPHE data of Longo et al. 2022 (R32/R410A, T_sat 10 °C, G 10–39 kg/m²s): rising with
+# quality from ≈ 60 % of the peak at x = 0.4 to the peak at x ≈ 0.9; the drop at dryout inception
+# (x ≈ 0.9–0.95) is the dryout switch of the model (`x_d`, `w`)
+const phi_longo = _norm(x -> 0.6 + 0.4 * clamp((x - 0.4) / 0.5, 0.0, 1.0))
