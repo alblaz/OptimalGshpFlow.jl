@@ -217,6 +217,44 @@ the outlet-fluctuation branch (needs a dryout/mist outlet model, or data via `Mi
   boiling numbers, dryout earlier at *higher* mass flux) this points the other way: at our low
   channel mass fluxes (4.5–13 kg/m²s) dryout inception around x ≈ 0.9 is plausible.
 
+- **Wen & Mishra (eds.) 2018, *Intelligent Building Control Systems*, Springer** (book added
+  2026-12-15). Ch. 4 (Rasmussen et al., *HVAC system modeling and control: vapor compression
+  systems*), a review: finite-volume and moving-boundary heat exchanger models give only small
+  differences when initialised alike (response speed, steady values) — as our cross-check;
+  switched moving-boundary models for phases appearing/disappearing (our zone switching); dynamic
+  pressure drop not critical; **the mean void fraction is the universal MB closure, usually
+  time-invariant around one operating point, but "the predicted amount of refrigerant charge is
+  strongly correlated to the assumed void fraction", so over a wide operating range a void
+  correlation evaluated at the condition (or a time-varying mean void) is more appropriate** — our
+  key uncertainty; TEV: bulb as a first-order lag (as `BulbTXV`), hunting from the evaporator–TEV
+  interaction off design or poor valve selection, TEV models rarely validated and the technology
+  being replaced by EEVs; EEV control mostly PID, gain scheduling (Rasmussen & Alleyne 2010),
+  cascaded superheat control (Elliott et al. 2011); hunting identification and elimination in HVAC
+  loops (Chintala et al. 2015, ASHRAE Trans. 121). Ch. 5 (Burns et al., MERL, MPC of multi-zone VRF
+  systems): the plant is nonlinear and high order, but in the 0.001–0.1 rad/s band (1–60 min) well
+  approximated by low-order linear models identified at a few loads (50–85 % capacity) — our
+  hunting periods (≈ 45 s, 0.14 rad/s) lie just above that band; their MPC does not regulate
+  evaporator superheat but the compressor discharge temperature (energy-optimal reference, a
+  lower bound on the discharge superheat), which sidesteps the MSS problem — a design alternative
+  for the hunting map.
+
+- **Yang, Pollock & Wen 2015** (Control Eng. Pract. 39, 67–89; gain-scheduled H∞ control of a VCC
+  for electronics cooling, R134a, EEV + variable-speed compressor; overfed evaporator, the outlet
+  two-phase near the critical quality): lumped single-zone heat exchangers plus a state for the
+  **wall temperature at the evaporator end**, whose coefficient drops near dryout,
+  H = c₁ e^{c₂(x_crit − x_out)} (c₁ 2300 W/m²K, c₂ 20, fitted to transition-boiling data): the
+  wall storage at the dryout region is a state — what the quasi-steady split of `DynamicEvaporator`
+  lacks and the finite volumes have (where dryout did not stabilise). Method: Jacobian
+  linearisation on a 4-D grid of operating points, the linear models clustered (by heat load, or
+  better by condenser pressure and end-wall superheat), local robust controllers, scheduled between
+  clusters. Literature review: a fixed linear controller tuned at the design point oscillates away
+  from it (Qi & Deng 2009; Schurt, Hermes & Trofino Neto 2010, household refrigeration with a brine
+  evaporator, who searched the closed-loop stability boundary with brine temperature and flow steps
+  — the procedure of our map); EEV opening → superheat is non-minimum phase (Pollock 2012);
+  gain-scheduled superheat PI (Catano et al. 2013; Rasmussen & Alleyne 2010).
+  Consequence for us: the hunting map is a map of loop gain vs plant gain; a Kp scheduled with the
+  operating point (compressor speed, Te) can keep the MSS low across the map.
+
 ## Consequences for the model
 - Our negative results are consistent with (1): with linear valves and physical lags the loop is
   stable. The missing ingredients are nonlinear: **valve hysteresis/friction** (TXV: bulb–diaphragm–
