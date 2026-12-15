@@ -2586,3 +2586,52 @@ Isermann's switch), which an averaged moving-boundary model cannot have.
 Next: a distributed outlet (finite volumes over the high-quality end and the superheat zone with
 α(x) dropping at dryout) to test whether a self-sustained fluctuation of the dryout front appears,
 its dependence on the discretisation (an artefact check), and its amplitude at the sensor.
+
+### Distributed outlet: finite-volume study model (2026-12-14, `feature/distributed-outlet`)
+`examples/distributed_outlet.jl` (a study model for the hunting mechanism, not a system component):
+the plate channel in n finite volumes (uniform pressure, upwind cell enthalpies, cell inventories
+from the void model over each cell's quality interval as `DynamicEvaporator`, Cooper boiling →
+vapour coefficient over a quality width w at x_d, walls per cell, quasi-steady counter-flow brine,
+suction-line node, PI valve); FBDF with a wall-clock limit (Rodas5P too slow through floodback).
+Results at B−5, 50 % speed, PI Kp 0.1 (the moving-boundary MSS: 2.5 K):
+- Steady states agree with the moving-boundary model (brine −2.3 °C, 3.5 K: Te −9.38 / −9.33 °C,
+  Q 4440 / 4450 W, dew point 0.896 / ξ 0.893; with x_d 0.9: Te −10.96 / −10.93 °C, Q 4180 / 4185 W).
+- **The void model decides the hunting**: with homogeneous density (no slip) the finite-volume loop
+  and the moving-boundary loop are both stable down to 2.0 K (oscillatory mode −0.056 / −0.062 1/s);
+  with the slip model (Bhagwat–Ghajar) both hunt: linear boundary 2.5–3.0 K (finite volumes; maxRe at
+  3.0 K: −0.012 / −0.003 / −0.0035 for n = 10 / 20 / 40, at 2.5 K: +0.0028 / +0.013 for n = 10 / 20;
+  period ≈ 45 s), moving boundary ≈ 2.5 K. The liquid hold-up of the two-phase zone (slip) is the
+  physical input that sets the loop-gain MSS, more than the discretisation.
+- Limit cycle at 2.5 K (n = 20): outlet superheat 0–4.2 K, sensed 2.1 K p-p, the dew point reaching
+  the outlet (floodback); n = 10: 0.64 K (sensed 0.30 K) — the amplitude follows the linear growth
+  rate near the boundary; n = 40 aborted in the floodback (step size collapse).
+- With the dew-point switch only (x_d = 1, w = 0.02) no self-sustained fluctuation at stable
+  settings (n = 10/20/40). Dryout (x_d 0.9, w 0.02 / 0.005) in the closed loop: the integration
+  breaks down ≈ 30–60 s after switching it on (all rates NaN): with slip, the cell capacity
+  ∂U/∂h − h ∂M/∂h of a cell whose quality interval reaches the dew point can vanish (the inventory
+  jumps from two-phase to vapour density inside the cell): the upwind-enthalpy formulation is
+  ill-posed there. Open: a formulation with cell-mean states (or a smoothed inventory at the dew
+  point) before the dryout-front question can be answered with this model.
+
+### Void-model sensitivity of the MSS map (2026-12-14)
+`pi_setting(r; void)`; moving-boundary map, PI Kp 0.1. Two-phase zone at the reference point (PI
+3.5 K, brine −2.3 °C, ξ 0.893): mean void / mean density / two-phase charge — Homogeneous 0.990 /
+13 kg/m³ / 5.6 g; Zivi 0.962 / 28 kg/m³ / 12.1 g; Rouhani–Axelsson 0.890 / 66 kg/m³ / 28.4 g;
+Bhagwat–Ghajar 0.891 / 66 kg/m³ / 28.4 g. Minimum stable setting [K] ("–": < 0.5 K):
+
+| void model | speed 1.0 (B−5…B10) | speed 0.75 | speed 0.5 |
+|---|---|---|---|
+| Homogeneous | – – – – | – – – – | – – – – |
+| Zivi | – – – – | – – – – | 1.0 1.0 1.0 – |
+| Rouhani–Axelsson | 1.5 – – – | 2.0 2.0 2.0 1.5 | 2.5 2.5 2.5 2.5 |
+| Bhagwat–Ghajar | 1.5 – – – | 2.5 2.0 2.0 1.5 | 2.5 2.5 2.5 2.5 |
+
+The MSS rises monotonically with the liquid hold-up of the two-phase zone (5.6 → 12 → 28 g):
+the inventory is a storage between the valve flow and the dew-point position (a change of the inlet
+flow first fills or drains the liquid before the boundary moves), a lag in the loop that a PI
+controller tuned on the gain alone does not see. Rouhani–Axelsson and Bhagwat–Ghajar (both slip
+models in common use) give the same hold-up here and the same map; the drift-flux/slip models are
+the physically appropriate class, so the prediction is robust within it, but a measured evaporator
+charge (or a plate-specific void correlation) is the calibration point that matters most for the
+absolute MSS. Next: the hold-up as the named uncertainty of the map; the finite-volume dryout fix only
+if the outlet branch is needed.
