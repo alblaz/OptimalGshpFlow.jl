@@ -2735,3 +2735,25 @@ The part-load hunting region grows (for the TXV from one point to three at 50 % 
 load dependence of the hold-up reinforces the low-load trend (and the user's TXV rig observation).
 A modest correction; for the system model the mean void should follow the mass flux (a
 time-varying mean void, or at least per operating point) — a candidate library change.
+
+### Gain schedule for the superheat PI (2026-12-15, `feature/gain-schedule`)
+`kp_schedule(r, ref; SH_set, Ti, τs)` in `examples/hunting_map.jl`: at each operating point (mean
+void at its mass flux) the critical PI gain, the lowest Kp at which the linearised loop loses
+stability (log-grid scan 0.005–2, then bisection). Stability is *not* monotone in Kp: at B−5, 50 %,
+2.0 K the loop is unstable for Kp ≈ 0.04–2 and restabilises only at very high gain (an ideal valve,
+no stepper rate or sensor noise: not a usable region). Ti 60 s, τs 10 s:
+- SH 3.0 K: stable for every Kp up to 2 at all 12 points.
+- SH 2.0 K: full speed stable for every Kp; 75 %: Kp_crit 0.058 (B−5), 0.089 (B0), ∞ (B5, B10);
+  50 %: 0.038 / 0.043 / 0.050 / 0.062 (B−5 … B10).
+- **Kp_crit ∝ refrigerant mass flow**: Kp_crit/ṁ ≈ 0.0048–0.0050 per g/s at the unstable points
+  (0.0065 at B0 75 %). Physical reason: the evaporator gain dSH/dṁ grows as 1/ṁ at low flow, the
+  valve gain per opening is fixed, so a Kp proportional to ṁ keeps the loop gain constant.
+- Schedule **Kp = 0.0025 × ṁ [g/s]** (gain margin 2; ṁ ≈ compressor speed × suction density × η_vol,
+  known to the unit controller). Simulated (−0.5 K brine step, 2400 s): B−5 50 % 2.0 K: fixed Kp
+  0.1 hunts (3.6 K p-p), scheduled 0.020 stable, settles in 300 s; B−5 full speed 2.0 K: fixed 0.1
+  stable but underdamped (settling 410 s), scheduled 0.038 settles in 154 s; B10 50 %: scheduled
+  0.031 stable (210 s). The schedule removes the part-load hunting and speeds up full-load
+  settling. In practice: commercial EEV drivers use self-tuning/adaptive superheat control (Danfoss
+  adaptive control since 1987, Sporlan "Auto"); an explicit schedule on compressor speed is
+  natural for heat-pump makers who write the unit controller (feed-forward/scheduling in Will et
+  al. 2025, Rasmussen & Alleyne 2010).
