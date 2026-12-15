@@ -232,3 +232,77 @@ function mss_map(r, ref, family; Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS, s
     G_VOID[] = nothing
     return res
 end
+
+#= Gain schedule (user 2026-12-15): hunting is a mismatch between the controller gain and the
+evaporator gain (dSH/dṁ, highest at part load and low evaporating temperature, with the liquid
+hold-up as a lag). For a superheat setpoint `SH_set` and integral time `Ti`, the largest PI gain
+with a stable linearised loop at each operating point (bisection on Kp, the equilibrium recomputed
+for each Kp; the mean void at the operating point's mass flux): Kp_crit(Ts, speed). A schedule
+Kp = Kp_crit / `gm` (gain margin, 2 = 6 dB) keeps the loop stable across the map; compared with a
+fixed Kp tuned at the design point. As Yang, Pollock & Wen 2015 (gain scheduling on a grid of
+linearised operating points), with a PI as in commercial superheat controllers.
+=#
+function _maxre(r, ref, Ts, sp, SH_set, Kp, Ti, τs, x)
+    c = (name = "", valve = () -> eev(r; SH_set = SH_set, Kp = Kp, Ti = Ti, τs = τs), outlet = NoMist(), delay = SuctionLine())
+    L = _cfg_loop(r, ref, c, t -> Ts, t -> sp)
+    x = steady_state(L, x)
+    return maximum(real, linear_eigs(L, x)), x
+end
+
+"""
+    kp_schedule(r, ref; SH_set = 3.0, Ti = 60.0, τs = 10.0, Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS,
+                Kp_lo = 0.005, Kp_hi = 2.0, iters = 10, log = nothing)
+
+The critical PI gain (the lowest Kp at which the linearised loop loses stability) at each operating
+point, by a log-grid scan and bisection; the mean void at the operating point's mass flux.
+"""
+function kp_schedule(r, ref; SH_set = 3.0, Ti = 60.0, τs = 10.0, Ts = BRINE_POINTS, speeds = PART_LOAD_SPEEDS,
+                     Kp_lo = 0.005, Kp_hi = 2.0, iters = 10, log = nothing)
+    say(s) = (println(s); log === nothing || open(io -> println(io, s), log, "a"))
+    fam = pi_setting(r; Kp = 0.05, Ti = Ti, τs = τs)
+    c0 = fam.cfg(SH_set)
+    G_VOID[] = nothing
+    L0 = _cfg_loop(r, ref, fam.cfg(fam.s0), t -> ref.Ts_in, t -> 1.0)
+    x = steady_state(L0, initial_state(L0, ref))
+    x = steady_state(_cfg_loop(r, ref, c0, t -> ref.Ts_in, t -> 1.0), x)
+    at = (ref.Ts_in, 1.0)
+    res = NamedTuple[]
+    for sp in speeds, T in Ts
+        try
+            G_VOID[] = nothing
+            x = continue_to(r, ref, c0, x, at, (T, sp)); at = (T, sp)
+            for _ in 1:2
+                G_VOID[] = OptimalGshpFlow.channel_mass_flux(PHX, loop_state(_cfg_loop(r, ref, c0, t -> T, t -> sp), x, 0.0).m_out)
+                x = steady_state(_cfg_loop(r, ref, c0, t -> T, t -> sp), x)
+            end
+            l = loop_state(_cfg_loop(r, ref, c0, t -> T, t -> sp), x, 0.0)
+            # the first loss of stability from low gain: a log grid upwards, then bisection (the
+            # stability is not monotone in Kp: with an ideal valve (no stepper rate, no noise) the
+            # loop can restabilise at very high gain, not a usable region)
+            grid = exp.(range(Base.log(Kp_lo), Base.log(Kp_hi), length = 13))
+            relo, _ = _maxre(r, ref, T, sp, SH_set, grid[1], Ti, τs, x)
+            Kc = if relo >= 0
+                grid[1]                             # unstable even at the lowest gain
+            else
+                k = findfirst(Kp -> _maxre(r, ref, T, sp, SH_set, Kp, Ti, τs, x)[1] >= 0, grid[2:end])
+                if k === nothing
+                    Inf                             # stable over the whole grid
+                else
+                    lo, hi = grid[k], grid[k + 1]
+                    for _ in 1:iters
+                        m = sqrt(lo * hi)
+                        _maxre(r, ref, T, sp, SH_set, m, Ti, τs, x)[1] < 0 ? (lo = m) : (hi = m)
+                    end
+                    sqrt(lo * hi)
+                end
+            end
+            push!(res, (Ts = T, speed = sp, Te = l.Te, Q = l.Qr1 + l.Qr2, m = l.m_out, G = G_VOID[], Kp_crit = Kc))
+            say(string("Kp schedule SH ", SH_set, " K Ti ", Ti, " s: B", round(Int, T - 273.15), " speed ", sp, ": Te ", round(l.Te - 273.15, digits = 1),
+                       " °C  Q ", round(l.Qr1 + l.Qr2), " W  ṁ ", round(l.m_out * 1e3, digits = 2), " g/s  Kp_crit ", round(Kc, sigdigits = 3)))
+        catch e
+            say(string("Kp schedule B", round(Int, T - 273.15), " speed ", sp, ": failed ", first(sprint(showerror, e), 100)))
+        end
+    end
+    G_VOID[] = nothing
+    return res
+end
