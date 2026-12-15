@@ -2874,3 +2874,19 @@ not in the inventory (a speed step: tenths of a gram in the desuperheating zone)
   speed step conserving the charge. JET clean.
 Next (D2b-2): switching in the closed cycle (floodback × flash gas: the valve with a two-phase
 inlet), a mean void following the flow in the closed cycle; then D2c (start-up, on/off cycling).
+
+### D2b-2: switching in the closed cycle (2026-12-15, `feature/cycle-switching`, in progress)
+`CycleMode(evaporator, condenser)` (four configurations), active refrigerant unknowns per
+configuration in one mass matrix, wet suction (homogeneous density, discharge enthalpy lowered by
+the liquid part), flash gas at the valve (flow × √(ρ_in/ρ_l)), `switch_conditions` / `switch_mode!`
+per component, a vector callback in `simulate`; hysteresis on both sides at the evaporator outlet in
+the cycle (back from flooded at x = 1 + δ). Normal-configuration results unchanged (speed steps
+0.8 / 1.5: no switch; all tests pass).
+Brine −8 K step at the reference point (δ = 10⁻²): the PI valve opens 0.43 → 0.68 (valve 21–25 g/s
+against 14–16 g/s at the compressor), the condenser drains, the evaporator floods (suction quality
+0.91 within 0.4 s); wet compression lowers the discharge enthalpy 653 → 620 kJ/kg, the
+desuperheating zone grows 0.21 → 0.53 of the condenser in 0.5 s and squeezes the condensation zone
+out (ζ₂ 0.74 → 0.14): a condenser configuration without a condensation zone (vapour on subcooled
+liquid) that is not modelled; the integration stops at t ≈ 60.9 s. With δ = 10⁻³ and no return
+hysteresis the evaporator chattered between configurations (sliding along x_out = 1). An instant
+8 K drop of the brine is an extreme case (9 % liquid at the compressor).

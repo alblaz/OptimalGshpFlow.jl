@@ -1,9 +1,9 @@
 module OptimalGshpFlowOrdinaryDiffEqExt
 
 using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!, CondenserLoop,
-                        initial_mode, HeatPumpLoop
+                        initial_mode, HeatPumpLoop, switch_conditions
 import OptimalGshpFlow: simulate
-using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback
+using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback, VectorContinuousCallback
 
 # `u_modified!` is deprecated in recent SciMLBase (`derivative_discontinuity!`), absent in old ones
 const _modified! = isdefined(OrdinaryDiffEqRosenbrock, :derivative_discontinuity!) ?
@@ -29,8 +29,30 @@ function _switch!(integ)
     return nothing
 end
 
-# the closed circuit (one configuration: no zone switching yet)
-simulate(s::HeatPumpLoop, x0, tspan; alg = Rodas5P(autodiff = AutoFiniteDiff()), kwargs...) =
-    solve(ODEProblem((dx, x, p, t) -> dynamics!(dx, x, p, t), collect(float.(x0)), float.(tspan), s), alg; kwargs...)
+# the closed circuit: each component switches at its own zero crossing (a vector callback)
+function simulate(s::HeatPumpLoop, x0, tspan; mode = initial_mode(s), δ = 1e-3, alg = Rodas5P(autodiff = AutoFiniteDiff()), kwargs...)
+    w = SwitchedLoop(s, mode; δ = δ)
+    prob = ODEProblem(dynamics!, collect(float.(x0)), float.(tspan), w)
+    cb = VectorContinuousCallback(_cycle_g!, _cycle_switch!, 2)
+    return solve(prob, alg; callback = cb, kwargs...)
+end
+function _cycle_g!(out, u, t, integ)
+    w = integ.p
+    g = switch_conditions(w.loop, u, w.mode[], w.δ)
+    out[1], out[2] = g[1], g[2]
+    return nothing
+end
+# `which`: the index of the event, or (recent versions) a vector of flags of the simultaneous events
+function _cycle_switch!(integ, which)
+    w = integ.p
+    for k in _events(which)
+        w.mode[] = switch_mode!(integ.u, w.loop, w.mode[], w.δ, k)
+    end
+    push!(w.switches, (integ.t, w.mode[]))
+    _modified!(integ, true)
+    return nothing
+end
+_events(k::Integer) = (Int(k),)
+_events(flags::AbstractVector) = [k for k in eachindex(flags) if !iszero(flags[k])]
 
 end

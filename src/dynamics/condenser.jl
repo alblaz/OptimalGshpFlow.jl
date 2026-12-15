@@ -294,9 +294,10 @@ end
 Zero crossing (upwards) that ends the configuration `mode`: `Subcooled` when the subcooling zone
 falls to `δ`, `TwoPhaseOutlet` when the outlet quality reaches 0.
 """
-function switch_condition(s::CondenserLoop, x, mode::CondenserMode, δ)
+switch_condition(s::CondenserLoop, x, mode::CondenserMode, δ) = _cond_switch_condition(s.condenser, x, mode, δ)
+function _cond_switch_condition(c::DynamicCondenser, x, mode::CondenserMode, δ)
     mode === Subcooled && return x[2] + x[3] - (1 - δ)
-    r = s.condenser.refrigerant
+    r = c.refrigerant
     hl = h_bubble(r, x[1])
     return (hl - x[4]) / (h_dew(r, x[1]) - hl)
 end
@@ -308,8 +309,9 @@ Map the state at a switch: `Subcooled` → `TwoPhaseOutlet` (the subcooling zone
 condensation zone, area-weighted wall, outlet at the bubble point), `TwoPhaseOutlet` → `Subcooled`
 (a subcooling zone of 2δ at the bubble point).
 """
-function switch_mode!(x, s::CondenserLoop, mode::CondenserMode, δ)
-    hl = h_bubble(s.condenser.refrigerant, x[1])
+switch_mode!(x, s::CondenserLoop, mode::CondenserMode, δ) = _cond_switch_mode!(x, s.condenser, mode, δ)
+function _cond_switch_mode!(x, c::DynamicCondenser, mode::CondenserMode, δ)
+    hl = h_bubble(c.refrigerant, x[1])
     if mode === Subcooled
         ζ1, ζ2 = x[2], x[3]
         a3 = 1 - ζ1 - ζ2
