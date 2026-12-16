@@ -3084,3 +3084,37 @@ brine flow as found without the loss).
   abstract refrigerant down into Clapeyron. Call it at top level or pass the refrigerant as an
   argument. `Qd`, reassigned and captured by the per-mode closure, was boxed: a new binding now
   (compile 66 → 62 s, within noise).
+
+### Cd at low run fractions (2026-12-16, `feature/cd-low-cr`)
+
+The on-time fixed by a controller's minimum run time `t_on` (10 or 5 min), the stop `t_on (1 − CR)/CR`,
+periodic cycles (14) at the reference point with the shell (`examples/cycling_cd.jl`):
+
+| CR | stop (10-min run) | shell at start | COP ratio 10 min | Cd 10 min | COP ratio 5 min | Cd 5 min |
+|---|---|---|---|---|---|---|
+| 0.05 | 190 min | 21 °C | 0.972 | 0.9985 | 0.968 | 0.9983 |
+| 0.10 | 90 min | 25 °C | 0.974 | 0.9971 | 0.971 | 0.9968 |
+| 0.20 | 40 min | 35 °C | 0.978 | 0.9946 | 0.975 | 0.9939 |
+| 0.35 | 19 min | 46 °C | 0.983 | 0.9911 | 0.981 | 0.9899 |
+| 0.50 | 10 min | 56 °C | 0.988 | 0.9879 | 0.986 | 0.9858 |
+| 0.75 | 3 min | 68 °C | 0.993 | 0.9801 | 0.991 | 0.9735 |
+
+- With a minimum run the loss per cycle is bounded: at most one start from a cold shell (≈ 20 s of
+  capacity per 10-min run), so the cycle's COP ratio stays at 0.97–0.99 down to CR 0.05. EN 14825's
+  formula with a constant Cd makes the loss grow as (1 − Cd)(1 − CR)/CR; the Cd fitting the model
+  rises towards 1 at low CR. The note in "Season SCOP with the cycling loss" that a constant Cd
+  underestimates the loss at small CR was wrong: it overestimates it.
+- `CycleCd(CR, ρ)` (examples/part_load.jl): Cd(CR) from the interpolated COP ratio (held beyond the
+  table, 1 at CR = 1); `CD_MODEL` (10 min), `CD_MODEL_5MIN`; `season_scop(ops; Cd)` takes a function.
+
+Season SCOP (Stockholm, R290):
+
+| mode | Cd = 1 | model Cd(CR), 10 min | 5 min | constant 0.988 | 0.9 |
+|---|---|---|---|---|---|
+| on/off | 4.769 | 4.692 (−1.6 %) | 4.681 (−1.8 %) | 4.618 (−3.2 %) | 3.749 (−21 %) |
+| inverter | 5.984 | 5.962 (−0.4 %) | 5.958 (−0.4 %) | 5.955 (−0.5 %) | 5.753 (−3.9 %) |
+
+- Limits: the table is from one operating point (Te −9 °C, Tc 37 °C) at full speed, applied to every
+  bin and to the inverter at its minimum speed (lower flow, the shell's suction cooling smaller);
+  standby and crankcase heater not counted (a 30 W heater over the long stops of the warm bins would
+  add more than the cycling loss itself: candidate 2).

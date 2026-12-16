@@ -173,19 +173,48 @@ function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc
 end
 
 """
+    CycleCd(CR, ρ)
+
+EN 14825's degradation coefficient as a function of the run fraction, from the ratio `ρ` of a periodic
+cycle's COP to the steady COP at run fractions `CR` (interpolated linearly, held beyond the ends, 1 at
+CR = 1): `Cd = (1 − CR/ρ)/(1 − CR)`. Interpolating the COP ratio, not Cd: with a minimum run time the
+loss per cycle is bounded (one start), the COP ratio stays near its value at the smallest CR, while
+the standard's formula with a constant Cd lets the loss grow as (1 − Cd)(1 − CR)/CR.
+"""
+struct CycleCd{V <: AbstractVector}
+    CR::V
+    ρ::V
+end
+function (c::CycleCd)(CR)
+    CR >= 1 && return one(CR)
+    ρ = CR <= c.CR[1] ? c.ρ[1] : CR >= c.CR[end] ? c.ρ[end] :
+        (k = searchsortedlast(c.CR, CR); c.ρ[k] + (CR - c.CR[k]) * (c.ρ[k + 1] - c.ρ[k]) / (c.CR[k + 1] - c.CR[k]))
+    return (1 - CR / ρ) / (1 - CR)
+end
+
+# the dynamic model's cycles (examples/cycling_cd.jl, 2026-12-16): R290 reference machine with the
+# generic compressor shell, on-time fixed by a minimum run time of 10 min (CD_MODEL) or 5 min
+# (CD_MODEL_5MIN), periodic state; run fraction and COP ratio by energy
+const CD_MODEL = CycleCd([0.0483, 0.0969, 0.1948, 0.3432, 0.4929, 0.7443, 1.0], [0.972, 0.9739, 0.978, 0.9833, 0.9877, 0.9932, 1.0])
+const CD_MODEL_5MIN = CycleCd([0.0482, 0.0966, 0.1943, 0.3424, 0.4919, 0.7426, 1.0], [0.9684, 0.9707, 0.9752, 0.981, 0.9855, 0.9909, 1.0])
+
+"""
     season_scop(ops; Cd = 1.0)
 
 SCOP of one mode's bins (`part_load_season(…).modes`) with EN 14825's degradation coefficient `Cd`
 in the bins where the machine cycles (run fraction CR < 1): COP_cyc = COP CR/(Cd CR + 1 − Cd), the
 compressor's mean power W (Cd CR + 1 − Cd) instead of W CR (the pumps' unchanged; the optimal flow
 of each bin as found without the loss). `Cd = 1`: no cycling loss; the standard's default 0.9; the
-dynamic model's 0.985–0.993 at the reference point (`simulate_onoff`, ROADMAP D2c-2b).
+dynamic model's 0.985–0.993 at the reference point (`simulate_onoff`, ROADMAP D2c-2b). `Cd` may be a
+function of the run fraction CR (e.g. `CD_MODEL`, a [`CycleCd`](@ref): the model's with a minimum run time).
 """
 function season_scop(ops; Cd = 1.0)
     Q = sum(o.Q * o.hours for o in ops)
-    E = sum((o.run > 0 ? o.E - o.Eh + o.Eh / o.run * (Cd * o.run + 1 - Cd) : o.E) * o.hours for o in ops)
+    E = sum((o.run > 0 ? o.E - o.Eh + o.Eh / o.run * (_cd(Cd, o.run) * o.run + 1 - _cd(Cd, o.run)) : o.E) * o.hours for o in ops)
     return Q / E
 end
+_cd(Cd::Real, CR) = Cd
+_cd(Cd, CR) = CR >= 1 ? one(CR) : Cd(CR)
 
 function report_part_load(pl)
     @printf("%s: design heat output %.0f W (nominal speed, −18 °C)\n", pl.name, pl.Qd)
