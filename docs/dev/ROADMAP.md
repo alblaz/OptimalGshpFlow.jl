@@ -2979,3 +2979,41 @@ D2c-2.
   active unknowns, hence the Jacobian's size, depended on the configuration, a run-time value): a
   function barrier per configuration with the index tuple's length known to the compiler; JET clean
   on `dynamics!`, `rest_state`, `side_charges`.
+
+### D2c-2a: the compressor's thermal mass (2026-12-16, `feature/compressor-thermal`)
+
+User choice (option A′, 2026-12-16): an optional `CompressorShell(; C, UA_amb, UA_su, m_ref, T_amb)` on
+`HeatPumpLoop`, its wall temperature `T_k` the last state. One lumped wall (the fictitious isothermal
+wall of Winandy 2002 / Dardenne 2015) for shell, motor, scrolls and oil:
+`C dT_k/dt = W_loss − Q_su − UA_amb (T_k − T_amb)`, `W_loss = α ṁ w + W0` (the scroll model's
+electromechanical losses), `Q_su = UA_su (ṁ/m_ref)^0.8 (T_k − T_su)` (low-side shell: the suction gas
+cools the motor). The heating enters the refrigerant's energy only, `h_dis = h_su + w + Q_su/ṁ`: the
+mass flow and the internal work stay the fitted model's (Cuevas' leakage was identified with the
+steady suction heating included). The shell's loss to the air replaces ξ; without a shell nothing
+changes (`Q_amb = ξ W_sh`). Rejected: full suction heating (A: −3–4 % mass flow, undoes the fit),
+exchange with the discharge gas (B: with published conductances the wall ≈ 100 °C, 17 % lost).
+
+Parameters (generic, assumptions; no data of a specific compressor): 25 kg steel (480 J/(kg K)) +
+0.9 kg oil (2000 J/(kg K)), C ≈ 13.8 kJ/K; 0.3 m² at ≈ 10 W/(m² K) still air, UA_amb = 3 W/K (Cuevas
+2010: 18 W/K = 36 W/(m² K) on 0.5 m², calorimeter with forced air); UA_su = 6.88 W/K at 0.045 kg/s
+(Dardenne 2015, identified). T_amb = 20 °C: the air inside the heat-pump enclosure (user: a good
+approximation; colder where the unit stands in an unheated space).
+
+Results at the reference point (Te −9.4 °C, Tc 37.4 °C):
+- Steady: shell 77 °C (discharge 55 °C; UA_su only 3.3 W/K at 16 g/s), loss to the air 172 W
+  (11.7 % of the power, against ξ = 7 %: 103 W), suction heating 255 W of the 427 W of losses;
+  Q_h 5.82 kW (−1.3 %), COP 3.95 (−1.1 %), power unchanged.
+- Start-up (held opening 0.40 for 30 s, then PI; 1 h): with the shell at its running temperature the
+  deficit is 2.2 s of full capacity (as D2c-1); from a cold shell (20 °C) 66 s in the first hour,
+  COP over the hour −1.5 %, Q_h 5.56 kW at 10 s, 5.67 kW at 10 min, 5.78 kW at 1 h, the shell at
+  33 °C after 10 min and 65 °C after 1 h (time constant C/(UA_su + UA_amb) ≈ 37 min). Cold-start
+  energy ≈ C ΔT ≈ 790 kJ, recovered over hours.
+- Off: the shell cools with C/UA_amb ≈ 77 min, ≈ 12 % of its excess in a 10-min stop (≈ 90 kJ to
+  repay at the start): of the order of a third of what Cd = 0.9 implies at 50 % on-time with 10-min
+  cycles (≈ 320 kJ). Quantified in D2c-2b (on/off cycles, off period as lumped vessels).
+- Open: the shell's temperature depends on UA_su, uncertain at a small compressor's flow; the
+  refrigerant dissolved in the oil (≈ 107 g of R290, 28 % of the charge in the charge model) leaves
+  it at a start (foaming): not modelled, a candidate after D2c-2b.
+- Tests: steady balance of the shell, its rest, a cold shell cooling the discharge line; the
+  closed-cycle test file 64 → 66 s (one more loop type). JET clean with a shell (`dynamics!`,
+  `steady_residual!`, `loop_state`).

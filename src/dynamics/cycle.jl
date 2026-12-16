@@ -31,7 +31,45 @@ blocks alone: a combination of the two components' states changing no inventory)
 the coupling goes through states with explicit rates and the mass matrix splits into the
 components' blocks. Mass is conserved exactly (the lines' masses are constant and not counted in
 the charge `M` of evaporator and condenser), energy with the lines' M h.
+
+The compressor's thermal mass (D2c-2, user 2026-12-16, option A′): optionally a lumped shell
+(`CompressorShell`: shell, motor, scrolls and oil at one temperature T_k, the fictitious isothermal
+wall of Winandy et al. 2002 and Dardenne et al. 2015) receiving the electromechanical losses
+(α ṁ w + W0, the scroll model's), heating the suction gas (low-side shell: the gas cools the motor)
+and losing heat to the air of the enclosure. The heating enters the refrigerant's energy only (the
+discharge enthalpy h_su + w + Q_su/ṁ): the mass flow and the internal work stay those of the fitted
+model, whose leakage term was identified with the steady suction heating included. At rest the
+shell's loss to the air replaces the fixed fraction ξ; after a stop the shell is colder and takes
+heat from the refrigerant until it has warmed up again.
 =#
+
+"""
+    CompressorShell(; C = 25 * 480 + 0.9 * 2000, UA_amb = 3.0, UA_su = 6.88, m_ref = 0.045, T_amb = 293.15)
+
+Thermal mass of a hermetic low-side scroll compressor in a [`HeatPumpLoop`](@ref): heat capacity `C`
+[J/K] of shell, motor, scrolls and oil at one temperature; conductance `UA_amb` [W/K] to the air at
+`T_amb` [K] (inside the heat-pump enclosure); conductance to the suction gas `UA_su (ṁ/m_ref)^0.8`
+[W/K] (Reynolds analogy, Dardenne et al. 2015). Its wall temperature `T_k` is a state of the loop:
+`C dT_k/dt = W_loss − Q_su − UA_amb (T_k − T_amb)`, with the electromechanical losses `W_loss` of the
+[`ScrollCompressor`](@ref) and `Q_su = UA_su (ṁ/m_ref)^0.8 (T_k − T_su)` added to the discharge
+enthalpy (replaces the shell-loss fraction ξ of the compressor).
+
+Defaults (generic, assumptions): a small hermetic scroll of ≈ 25 kg (steel, c ≈ 480 J/(kg K)) with
+0.9 kg of oil (≈ 2000 J/(kg K)); 0.3 m² of shell at ≈ 10 W/(m² K) (natural convection and radiation
+in still air; Cuevas et al. 2010 measured 18 W/K, 36 W/(m² K) on a 0.5 m² shell in a calorimeter with
+forced air); the suction conductance identified by Dardenne et al. (2015, 6.88 W/K at 0.045 kg/s).
+"""
+struct CompressorShell{T <: Real}
+    C::T
+    UA_amb::T
+    UA_su::T
+    m_ref::T
+    T_amb::T
+end
+function CompressorShell(; C = 25 * 480 + 0.9 * 2000, UA_amb = 3.0, UA_su = 6.88, m_ref = 0.045, T_amb = 293.15)
+    C > 0 && UA_amb >= 0 && UA_su >= 0 && m_ref > 0 || throw(ArgumentError("CompressorShell: C, m_ref > 0, UA ≥ 0"))
+    return CompressorShell(promote(float.((C, UA_amb, UA_su, m_ref, T_amb))...)...)
+end
 
 """
     CycleMode(evaporator::EvaporatorMode, condenser::CondenserMode)
@@ -56,9 +94,11 @@ inlet `Ts_in(t)` and the water inlet `Tw_in(t)` [K]. States: those of the evapor
 (see [`CondenserLoop`](@ref)), then the enthalpies of the discharge line `h_dl` and of the
 liquid line `h_ll`: well-mixed pipe volumes of fixed refrigerant mass `M_dis`, `M_liq` [kg] (defaults:
 1 m of 1/2" tube with vapour, 1 m of 3/8" tube with liquid; time constants M/ṁ ≈ 0.2 s and 1.2 s
-at 20 g/s), not counted in the charge. See [`dynamics!`](@ref), [`steady_residual!`](@ref), [`loop_state`](@ref).
+at 20 g/s), not counted in the charge. With a `shell` ([`CompressorShell`](@ref)) its wall
+temperature `T_k` follows as the last state. See [`dynamics!`](@ref), [`steady_residual!`](@ref), [`loop_state`](@ref).
 """
-struct HeatPumpLoop{E <: DynamicEvaporator, C <: DynamicCondenser, K <: ScrollCompressor, V, D <: SensorPath, F1, F2, F3, T <: Real}
+struct HeatPumpLoop{E <: DynamicEvaporator, C <: DynamicCondenser, K <: ScrollCompressor, V, D <: SensorPath, F1, F2, F3, T <: Real,
+                    S <: Union{Nothing, CompressorShell}}
     evaporator::E
     condenser::C
     compressor::K
@@ -69,13 +109,15 @@ struct HeatPumpLoop{E <: DynamicEvaporator, C <: DynamicCondenser, K <: ScrollCo
     speed::F3
     M_dis::T
     M_liq::T
+    shell::S
 end
 function HeatPumpLoop(; evaporator::DynamicEvaporator, condenser::DynamicCondenser, compressor::ScrollCompressor, valve,
-                      Ts_in, Tw_in, speed, delay::SensorPath = SensorDelay(0.0; n = 0), M_dis = 4e-3, M_liq = 25e-3)
+                      Ts_in, Tw_in, speed, delay::SensorPath = SensorDelay(0.0; n = 0), M_dis = 4e-3, M_liq = 25e-3,
+                      shell::Union{Nothing, CompressorShell} = nothing)
     iszero(evaporator.void_flow_weight) ||
         throw(ArgumentError("HeatPumpLoop: a mean void following the flow (void_flow_weight > 0) is not available in the closed cycle yet"))
     M_dis > 0 && M_liq > 0 || throw(ArgumentError("HeatPumpLoop: line masses M_dis, M_liq > 0"))
-    return HeatPumpLoop(evaporator, condenser, compressor, valve, delay, Ts_in, Tw_in, speed, promote(float(M_dis), float(M_liq))...)
+    return HeatPumpLoop(evaporator, condenser, compressor, valve, delay, Ts_in, Tw_in, speed, promote(float(M_dis), float(M_liq))..., shell)
 end
 
 # the evaporator loop seen by the evaporator at the condenser's pressure and outlet enthalpy
@@ -84,28 +126,46 @@ _evaporator_view(s::HeatPumpLoop, pc, hc) =
 _n_evaporator_states(s::HeatPumpLoop) = 3 + 2 * ncells(s.evaporator) + n_delay_states(s.delay) + n_valve_states(s.valve)
 _ic(s::HeatPumpLoop) = _n_evaporator_states(s) + 1          # first condenser state
 _idl(s::HeatPumpLoop) = _ic(s) + 7                          # discharge line enthalpy (then the liquid line's)
+_ik(s::HeatPumpLoop) = _ic(s) + 9                           # the compressor shell's temperature (with a shell)
 
 dynamic_state_names(s::HeatPumpLoop) = (dynamic_state_names(_evaporator_view(s, 1.0, 1.0))...,
-                                        :p_c, :ζ1, :ζ2, :h_c, :Tw1_c, :Tw2_c, :Tw3_c, :h_dl, :h_ll)
+                                        :p_c, :ζ1, :ζ2, :h_c, :Tw1_c, :Tw2_c, :Tw3_c, :h_dl, :h_ll,
+                                        (s.shell === nothing ? () : (:T_k,))...)
+
+# the shell's temperature in the state (nothing without a shell)
+_shell_T(s::HeatPumpLoop, x) = s.shell === nothing ? nothing : x[_ik(s)]
 
 # the compressor at the suction state: mass flow, discharge enthalpy and power; with a wet suction
-# (flooded evaporator) the homogeneous density of the suction state and the discharge enthalpy of
-# saturated vapour lowered by the liquid part (h_v − h_suc)
-function _compressor(s::HeatPumpLoop, pe, h_suc, pc, t, flooded::Bool)
+# (flooded evaporator) the homogeneous density of the suction state and the suction temperature at
+# saturation (the discharge enthalpy lowered by the liquid part h_v − h_suc). The electromechanical
+# losses `W_loss` and, with a shell at `Tk`, its heat to the suction gas `Q_su` (else the gas
+# receives (1 − ξ) of the shaft power, `Q_su` = the losses less ξ W_sh)
+function _compressor(s::HeatPumpLoop, pe, h_suc, pc, t, flooded::Bool, Tk = nothing)
     r = s.evaporator.refrigerant
     c = with_speed(s.compressor, s.speed(t))
     if flooded
         sat = saturated_props(r, pe)
         x = (h_suc - sat.hb) / (sat.hd - sat.hb)
         m = inv(x / sat.ρd + (1 - x) / sat.ρb) * c.Vs * c.speed * volumetric_efficiency(c, pe, pc)
-        cs = compressor_state(c, r, pe, sat.Td, zero(pe), pc, m)
-        return (m = m, h_dis = cs.h_out - (sat.hd - h_suc), W = cs.W)
+        Tsuc = sat.Td
+        cs = compressor_state(c, r, pe, Tsuc, zero(pe), pc, m)
+    else
+        Tsuc = vapour_T_ph(r, pe, h_suc)
+        m = compressor_mass_flow(c, r, pe, Tsuc, zero(pe), pc)
+        cs = compressor_state(c, r, pe, Tsuc, zero(pe), pc, m)
     end
-    Tsuc = vapour_T_ph(r, pe, h_suc)
-    m = compressor_mass_flow(c, r, pe, Tsuc, zero(pe), pc)
-    cs = compressor_state(c, r, pe, Tsuc, zero(pe), pc, m)
-    return (m = m, h_dis = cs.h_out, W = cs.W)
+    Wsh = cs.W * c.η_drive
+    mw = (Wsh - c.W0 * c.speed) / (1 + c.α)                 # internal (compression) power
+    W_loss = Wsh - mw
+    Q_su = _shell_heat(s.shell, Tk, m, Tsuc, W_loss, c.ξ * Wsh)
+    return (m = m, h_dis = h_suc + (mw + Q_su) / m, W = cs.W, W_loss = W_loss, Q_su = Q_su)
 end
+_shell_heat(::Nothing, Tk, m, Tsuc, W_loss, ξW) = W_loss - ξW
+_shell_heat(k::CompressorShell, Tk, m, Tsuc, W_loss, ξW) = _shell_UA(k, m) * (Tk - Tsuc)
+_shell_UA(k::CompressorShell, m) = k.UA_su * (max(m, zero(m)) / k.m_ref)^0.8
+# the shell's loss to the air (without a shell: the fraction ξ of the shaft power)
+_shell_loss(::Nothing, Tk, cs) = cs.W_loss - cs.Q_su
+_shell_loss(k::CompressorShell, Tk, cs) = k.UA_amb * (Tk - k.T_amb)
 # the valve flow with a two-phase inlet (flash gas): × √(ρ_in/ρ_l), ρ_in homogeneous at the inlet
 # quality of the liquid line (smoothly 1 below the bubble point)
 function _flash_factor(s::HeatPumpLoop, pc, h)
@@ -126,7 +186,7 @@ function _cycle_states(s::HeatPumpLoop, x, t, mode::CycleMode)
     xe = view(x, 1:(ic - 1))
     flooded = mode.evaporator === Flooded
     le = flooded ? _loop_state_flooded(ev, xe, t) : _loop_state_two_zone(ev, xe, t)
-    cs = _compressor(s, x[1], x[_ih(ev)], pc, t, flooded)
+    cs = _compressor(s, x[1], x[_ih(ev)], pc, t, flooded, _shell_T(s, x))
     m_v = le.m_in * _flash_factor(s, pc, h_ll)
     zc = _cond_heat(s.condenser, pc, ζ1, ζ2, hc, h_dl, (x[ic + 4], x[ic + 5], x[ic + 6]), cs.m, m_v, s.Tw_in(t), mode.condenser)
     return (ev = ev, xe = xe, le = le, cs = cs, m_v = m_v, zc = zc, ζ2 = ζ2, h_dl = h_dl, h_ll = h_ll)
@@ -140,14 +200,16 @@ The evaporator loop's quantities (`evaporator`, see [`loop_state`](@ref) of an
 valve flow `m_valve` (with flash gas reduced), the discharge enthalpy `h_dis` and power `W`, the
 heating capacity `Q_h` (to the water), `COP`, the condensing temperature `Tc`, the subcooling `ΔTsub`
 and the condenser outlet quality `x_c`; the enthalpies of the discharge line `h_dl` (at the
-condenser inlet) and of the liquid line `h_ll` (at the valve).
+condenser inlet) and of the liquid line `h_ll` (at the valve); the compressor's electromechanical
+losses `W_loss`, its heat to the suction gas `Q_su` and its loss to the air `Q_amb` (without a
+[`CompressorShell`](@ref): the fraction ξ of the shaft power).
 """
 function loop_state(s::HeatPumpLoop, x, t, mode::CycleMode = NORMAL)
     q = _cycle_states(s, x, t, mode)
     Qh = sum(q.zc.Qw)
     return (evaporator = q.le, condenser = q.zc, h_dis = q.cs.h_dis, W = q.cs.W, Q_h = Qh, COP = Qh / q.cs.W, Tc = q.zc.Td,
             ΔTsub = q.zc.Tb - q.zc.T_out, x_c = q.zc.x_out, Tw_out = q.zc.Tw_water[3], m_comp = q.cs.m, m_valve = q.m_v,
-            h_dl = q.h_dl, h_ll = q.h_ll)
+            h_dl = q.h_dl, h_ll = q.h_ll, W_loss = q.cs.W_loss, Q_su = q.cs.Q_su, Q_amb = _shell_loss(s.shell, _shell_T(s, x), q.cs))
 end
 loop_state(w::SwitchedLoop{<:HeatPumpLoop}, x, t) = loop_state(w.loop, x, t, mode_at(w, t))
 
@@ -277,6 +339,7 @@ function _cycle_dynamics!(dx, x, s::HeatPumpLoop, t, mode::CycleMode, idx::NTupl
     end
     dr = view(A, :, 1:nz) \ b
     dx[il], dx[il + 1] = dh_dl, dh_ll
+    _shell_rate!(dx, s.shell, x, s, cs)
     # evaporator: refrigerant, walls (pseudo-states when flooded), sensor path, valve
     iw = _iTw1(ev)
     Cw = e.Cw
@@ -331,6 +394,14 @@ function _cycle_dynamics!(dx, x, s::HeatPumpLoop, t, mode::CycleMode, idx::NTupl
     return nothing
 end
 
+# the shell's wall temperature
+_shell_rate!(dx, ::Nothing, x, s, cs) = nothing
+function _shell_rate!(dx, k::CompressorShell, x, s, cs)
+    ik = _ik(s)
+    dx[ik] = (cs.W_loss - cs.Q_su - _shell_loss(k, x[ik], cs)) / k.C
+    return nothing
+end
+
 # refrigerant mass of the circuit (evaporator + condenser; the lines' fixed masses not counted) and
 # its energy (internal energy of evaporator and condenser, M h of the lines) in a configuration
 function _inventory(s::HeatPumpLoop, x, t = 0.0, mode::CycleMode = NORMAL)
@@ -359,8 +430,8 @@ end
 The closed circuit at rest with the refrigerant charge `M` [kg] (evaporator + condenser), in the
 normal configuration: the evaporator loop's rest equations at the condenser's pressure and the
 liquid line's enthalpy, the condenser's energy and wall balances with the compressor flow in (at the
-discharge line's enthalpy) and the valve flow out, the charge, and the lines at the discharge and
-the condenser outlet enthalpies.
+discharge line's enthalpy) and the valve flow out, the charge, the lines at the discharge and
+the condenser outlet enthalpies, and with a [`CompressorShell`](@ref) its heat balance.
 """
 function steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
     ic = _ic(s)
@@ -381,6 +452,9 @@ function steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
     end
     r[ic + 7] = (h_dl - ls.h_dis) / (zc.hd - zc.hb)
     r[ic + 8] = (h_ll - hc) / (zc.hd - zc.hb)
+    if s.shell !== nothing                                  # the shell's heat balance
+        r[_ik(s)] = (ls.W_loss - ls.Q_su - ls.Q_amb) / Qs
+    end
     return nothing
 end
 
@@ -475,7 +549,7 @@ end
 
 """
     rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_start = 0.5, ζ_min = 0.02,
-               SH_rest = 0.1, pe0 = 4e5, pc0 = 1e6) -> (x, mode)
+               SH_rest = 0.1, pe0 = 4e5, pc0 = 1e6, T_shell) -> (x, mode)
 
 The circuit after a long stop with the two sides isolated (the electronic valve closed, a discharge
 check valve; or a liquid-line solenoid), each with the charge it held at the stop (`M_e` low side,
@@ -488,9 +562,10 @@ superheated by `SH_rest` [K] for the model, or flooded; the condenser subcooled,
 liquid pooled in the last zone, its vapour and liquid zones at least `ζ_min`). A [`PIValve`](@ref) starts at the
 opening `y_start` (its integrator set to it: a start opening handed over to the controller without a
 bump); a [`BulbTXV`](@ref) at its bulb's reading. `pe0`, `pc0`: starting guesses of the pressures.
+With a [`CompressorShell`](@ref), the shell at `T_shell` [K] (default: the air temperature `T_amb`).
 """
 function rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_start = 0.5, ζ_min = 0.02, SH_rest = 0.1,
-                    pe0 = 4e5, pc0 = 1e6)
+                    pe0 = 4e5, pc0 = 1e6, T_shell = s.shell === nothing ? nothing : s.shell.T_amb)
     e, c = s.evaporator, s.condenser
     r, N = e.refrigerant, ncells(e)
     Ts, Tw = s.Ts_in(t), s.Tw_in(t)
@@ -525,7 +600,7 @@ function rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_s
     # high side: subcooled configuration with saturated liquid in the last zone (at least ζ_min long: the
     # liquid pooled at the outlet, no switch at the start), the vapour zone at the discharge of the
     # starting compressor; the zone lengths from the mass (linear in them)
-    h_dis = _compressor(s, pe, he[end], pc, t, emode === Flooded).h_dis
+    h_dis = _compressor(s, pe, he[end], pc, t, emode === Flooded, T_shell).h_dis
     m1 = _cond_conserved(c, pc, 1.0, 0.0, hc, h_dis)[1]           # the whole condenser as the vapour zone,
     m2 = _cond_conserved(c, pc, 0.0, 1.0, hc, h_dis)[3]           # … as the condensation zone,
     ml = c.V * ρ_bubble(r, pc)                                     # … as liquid
@@ -538,6 +613,7 @@ function rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_s
     1 - ζ1 - ζ3 > ζ_min || throw(ArgumentError("rest_state: the high side holds almost only vapour or liquid (not modelled)"))
     ζ2, cmode = 1 - ζ1 - ζ3, Subcooled
     x = [xe; pc; ζ1; ζ2; hc; Tw; Tw; Tw; h_dis; hc]           # the lines: at the starting discharge, saturated liquid
+    s.shell === nothing || push!(x, T_shell)
     return x, CycleMode(emode, cmode)
 end
 # the valve's states at rest: the sensor or bulb at the pipe temperature, a PI controller's integrator
