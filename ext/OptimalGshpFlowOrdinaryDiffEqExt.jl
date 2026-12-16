@@ -1,8 +1,9 @@
 module OptimalGshpFlowOrdinaryDiffEqExt
 
 using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!, CondenserLoop,
-                        initial_mode, HeatPumpLoop, switch_conditions
-import OptimalGshpFlow: simulate
+                        initial_mode, HeatPumpLoop, switch_conditions, CycleMode, PIValve, PeriodicHold, side_charges, rest_state,
+                        shell_after_stop, loop_state, mode_at, NORMAL, _shell_T
+import OptimalGshpFlow: simulate, simulate_onoff
 using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback, VectorContinuousCallback, terminate!
 
 # `u_modified!` is deprecated in recent SciMLBase (`derivative_discontinuity!`), absent in old ones
@@ -58,6 +59,42 @@ function _cycle_switch!(integ, which)
     _modified!(integ, true)
     return nothing
 end
+# on/off cycling: each start from the rest state with the charges at the stop and the shell cooled
+function simulate_onoff(s::HeatPumpLoop, x0, t_on, t_off, n::Integer; mode::CycleMode = NORMAL, y_start = 0.5, dt = 0.25, δ = 1e-2,
+                        alg = Rodas5P(autodiff = AutoFiniteDiff()), kwargs...)
+    y0, t_hold = _start_opening(s.valve, y_start)
+    x, md = collect(float.(x0)), mode
+    period = t_on + t_off
+    cycles = NamedTuple{(:t_start, :Q, :W, :T_shell, :M_e, :M_c, :retcode)}[]
+    sol = nothing
+    for k in 1:n
+        t_stop = (k - 1) * period
+        M_e, M_c = side_charges(s, x, t_stop, md)
+        ta = t_stop + t_off
+        Tk = shell_after_stop(s, _shell_T(s, x), t_off)
+        xr, mr = rest_state(s, M_e, M_c, ta; y_start = y0, T_shell = Tk)
+        sol = simulate(s, xr, (ta, ta + t_on); mode = mr, δ = δ, alg = alg, saveat = range(ta, ta + t_on; step = dt),
+                       tstops = t_hold > 0 ? [ta + t_hold] : Float64[], kwargs...)
+        w = sol.prob.p
+        ok = OrdinaryDiffEqRosenbrock.SciMLBase.successful_retcode(sol.retcode)
+        Q = W = 0.0
+        if ok
+            ls = [loop_state(w, u, t) for (t, u) in zip(sol.t, sol.u)]
+            for i in 2:length(ls)
+                h = sol.t[i] - sol.t[i - 1]
+                Q += h * (ls[i].Q_h + ls[i - 1].Q_h) / 2
+                W += h * (ls[i].W + ls[i - 1].W) / 2
+            end
+        end
+        push!(cycles, (t_start = ta, Q = Q, W = W, T_shell = Tk, M_e = M_e, M_c = M_c, retcode = sol.retcode))
+        ok || break
+        x, md = sol.u[end], mode_at(w, sol.t[end])
+    end
+    return [c for c in cycles], sol
+end
+_start_opening(v::PIValve{M, T, P, <:PeriodicHold}, y_start) where {M, T, P} = (v.hold.y, v.hold.t_hold)
+_start_opening(v, y_start) = (y_start, 0.0)
+
 _events(k::Integer) = (Int(k),)
 _events(flags::AbstractVector) = [k for k in eachindex(flags) if !iszero(flags[k])]
 
