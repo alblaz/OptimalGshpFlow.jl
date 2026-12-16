@@ -2874,3 +2874,52 @@ not in the inventory (a speed step: tenths of a gram in the desuperheating zone)
   speed step conserving the charge. JET clean.
 Next (D2b-2): switching in the closed cycle (floodback × flash gas: the valve with a two-phase
 inlet), a mean void following the flow in the closed cycle; then D2c (start-up, on/off cycling).
+
+### D2b-2: switching in the closed cycle (2026-12-15, `feature/cycle-switching`, in progress)
+`CycleMode(evaporator, condenser)` (four configurations), active refrigerant unknowns per
+configuration in one mass matrix, wet suction (homogeneous density, discharge enthalpy lowered by
+the liquid part), flash gas at the valve (flow × √(ρ_in/ρ_l)), `switch_conditions` / `switch_mode!`
+per component, a vector callback in `simulate`; hysteresis on both sides at the evaporator outlet in
+the cycle (back from flooded at x = 1 + δ). Normal-configuration results unchanged (speed steps
+0.8 / 1.5: no switch; all tests pass).
+Brine −8 K step at the reference point (δ = 10⁻²): the PI valve opens 0.43 → 0.68 (valve 21–25 g/s
+against 14–16 g/s at the compressor), the condenser drains, the evaporator floods (suction quality
+0.91 within 0.4 s); wet compression lowers the discharge enthalpy 653 → 620 kJ/kg, the
+desuperheating zone grows 0.21 → 0.53 of the condenser in 0.5 s and squeezes the condensation zone
+out (ζ₂ 0.74 → 0.14): a condenser configuration without a condensation zone (vapour on subcooled
+liquid) that is not modelled; the integration stops at t ≈ 60.9 s. With δ = 10⁻³ and no return
+hysteresis the evaporator chattered between configurations (sliding along x_out = 1). An instant
+8 K drop of the brine is an extreme case (9 % liquid at the compressor).
+Option 3 (user): a clean stop when the condenser's condensation zone vanishes (`simulate` warns and
+terminates; −8 K step: stops at 60.9 s), return hysteresis for the condenser too (back to subcooled
+at x = −δ). Realistic disturbance, brine −3 K step: the evaporator alone (fixed p_c) also floods
+for 17 s (61–78 s) and recovers — the fast pressure and the slow temperature sensor: Te falls 1.3 K
+in 0.5 s, the measured superheat rises (4.8 K against 0.5 K true), the PI opens the valve (a
+known overfeeding mechanism of EEV superheat control). In the closed cycle the same event goes
+further: flash gas reaches the valve (x_c 0.09), the valve chokes (13 g/s against 18 g/s at the
+compressor) while the evaporator floods deeper (suction quality 0.85 at 63 s), and the integration
+fails at 63.2 s in the flooded / two-phase-outlet configuration (steps collapse; the Jacobian of the
+rates in the condenser's ζ₁ ≈ 10¹⁹). Open: the robustness of the coupled configurations (a
+near-singular mass matrix there, or deep floodback beyond the model's assumptions).
+Then (user: option 2, then 1):
+- **Pressure-signal filter** (`PIValve(...; τp)`, a third valve state `Te_f`): the evaporator loop
+  alone, brine −3 K step: τp none → one floodback (17 s), measured superheat peak 5.1 K, opening 0.51;
+  τp 5 s → two floodbacks; τp 10–20 s → a sustained floodback cycle every ≈ 27 s (hunting): the filter
+  lags the pressure path, itself part of the loop. Not a remedy: the floodback after an instant
+  step comes from the plant (capacity falls at once, the valve keeps feeding liquid, more with the
+  larger Δp) faster than any superheat feedback through a 10 s sensor. The option stays (off by
+  default), documented.
+- **Realistic disturbances**: the same 3 K as a ramp — evaporator alone: 300 s or 60 s no switch
+  (SH 3.2–3.5 / 1.7–3.8 K), 20 s floods; closed cycle: 300 s and 60 s no switch, SH 3.2–3.5 / 1.8–3.8
+  K, subcooling 1.9–3.0 K, the charge drifting < 10⁻⁴ g; end Te −12.1 °C, Tc 37.0 °C, Qh 5.49 kW,
+  COP 3.77. Borehole brine does not change in seconds: the closed cycle runs the realistic cases.
+- **Diagnosis of the instant-step failures**: the configuration's mass matrix stays well conditioned
+  (scaled σ_min/σ_max 0.08 → 0.03); the failures come from the compressor: below a suction quality
+  ≈ 0.9 wet compression brings the discharge below the dew point (−3 K step: discharge superheat 1.6
+  → −0.9 → −13.9 K between 62.8 and 63.2 s), the desuperheating zone cannot exist and its heat flow
+  turns negative (−8 K step: the same wet compression first squeezed out the condensation zone).
+  Beyond the quasi-steady compressor's range (10–15 % liquid at suction, a real unit's protection
+  would trip): `simulate` now stops with a warning when the discharge reaches the dew point too
+  (−3 K step: at 62.8 s).
+Limits recorded: a two-phase discharge and a condenser without a condensation zone are not modelled;
+deep floodback needs a compressor model with liquid ingestion if it is to be followed.

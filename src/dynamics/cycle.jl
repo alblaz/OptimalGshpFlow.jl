@@ -12,10 +12,26 @@ are coupled — the evaporator's inventory depends on its inlet enthalpy (the co
 the condenser's desuperheating zone on the discharge enthalpy (the evaporator outlet and both
 pressures). The explicit time dependence of the discharge enthalpy through the compressor speed is
 neglected in the inventory (a speed step changes the desuperheating zone's vapour mass by a few
-tenths of a gram). Both components in their normal configuration (superheat at the evaporator
-outlet, subcooled liquid at the valve); the zone switching of the two (floodback, flash gas) and a
-mean void following the flow are not available in the closed cycle yet.
+tenths of a gram). Configurations (`CycleMode`): the evaporator's (`TwoZone`, `Flooded`: wet suction, the compressor
+drawing the homogeneous two-phase density and its discharge enthalpy lowered by the liquid part)
+times the condenser's (`Subcooled`, `TwoPhaseOutlet`: flash gas to the valve, whose flow falls as
+√(ρ_in/ρ_l) with the homogeneous inlet density); the refrigerant unknowns of the mass matrix are those
+of the active configurations, the others pseudo-states (as in each component). `simulate` switches
+each component at its own zero crossing. A mean void following the flow is not available in the
+closed cycle yet.
 =#
+
+"""
+    CycleMode(evaporator::EvaporatorMode, condenser::CondenserMode)
+
+Configuration of a [`HeatPumpLoop`](@ref): the evaporator's ([`EvaporatorMode`](@ref)) and the
+condenser's ([`CondenserMode`](@ref)); default `CycleMode(TwoZone, Subcooled)`.
+"""
+struct CycleMode
+    evaporator::EvaporatorMode
+    condenser::CondenserMode
+end
+const NORMAL = CycleMode(TwoZone, Subcooled)
 
 """
     HeatPumpLoop(; evaporator::DynamicEvaporator, condenser::DynamicCondenser, compressor::ScrollCompressor,
@@ -53,152 +69,245 @@ _ic(s::HeatPumpLoop) = _n_evaporator_states(s) + 1          # first condenser st
 dynamic_state_names(s::HeatPumpLoop) = (dynamic_state_names(_evaporator_view(s, 1.0, 1.0))...,
                                         :p_c, :ζ1, :ζ2, :h_c, :Tw1_c, :Tw2_c, :Tw3_c)
 
-# the discharge enthalpy and the compressor power at the suction state and the pressures
-function _discharge(s::HeatPumpLoop, pe, Tsuc, pc, m, t)
+# the compressor at the suction state: mass flow, discharge enthalpy and power; with a wet suction
+# (flooded evaporator) the homogeneous density of the suction state and the discharge enthalpy of
+# saturated vapour lowered by the liquid part (h_v − h_suc)
+function _compressor(s::HeatPumpLoop, pe, h_suc, pc, t, flooded::Bool)
+    r = s.evaporator.refrigerant
     c = with_speed(s.compressor, s.speed(t))
-    return compressor_state(c, s.evaporator.refrigerant, pe, Tsuc, zero(pe), pc, m)
+    if flooded
+        sat = saturated_props(r, pe)
+        x = (h_suc - sat.hb) / (sat.hd - sat.hb)
+        m = inv(x / sat.ρd + (1 - x) / sat.ρb) * c.Vs * c.speed * volumetric_efficiency(c, pe, pc)
+        cs = compressor_state(c, r, pe, sat.Td, zero(pe), pc, m)
+        return (m = m, h_dis = cs.h_out - (sat.hd - h_suc), W = cs.W)
+    end
+    Tsuc = vapour_T_ph(r, pe, h_suc)
+    m = compressor_mass_flow(c, r, pe, Tsuc, zero(pe), pc)
+    cs = compressor_state(c, r, pe, Tsuc, zero(pe), pc, m)
+    return (m = m, h_dis = cs.h_out, W = cs.W)
+end
+# the valve flow with a two-phase inlet (flash gas): × √(ρ_in/ρ_l), ρ_in homogeneous at the inlet quality
+function _flash_factor(s::HeatPumpLoop, pc, hc, mode::CondenserMode)
+    mode === Subcooled && return one(hc)
+    r = s.condenser.refrigerant
+    hl, hv = h_bubble(r, pc), h_dew(r, pc)
+    x = clamp((hc - hl) / (hv - hl), zero(hc), one(hc))
+    ρl, ρv = ρ_bubble(r, pc), ρ_dew(r, pc)
+    return sqrt(inv(x * ρl / ρv + (1 - x)))
+end
+
+# the evaporator's and the condenser's quantities at a state and configuration
+function _cycle_states(s::HeatPumpLoop, x, t, mode::CycleMode)
+    ic = _ic(s)
+    pc, ζ1, hc = x[ic], x[ic + 1], x[ic + 3]
+    ζ2 = mode.condenser === Subcooled ? x[ic + 2] : 1 - ζ1
+    ev = _evaporator_view(s, pc, hc)
+    xe = view(x, 1:(ic - 1))
+    flooded = mode.evaporator === Flooded
+    le = flooded ? _loop_state_flooded(ev, xe, t) : _loop_state_two_zone(ev, xe, t)
+    cs = _compressor(s, x[1], x[_ih(ev)], pc, t, flooded)
+    m_v = le.m_in * _flash_factor(s, pc, hc, mode.condenser)
+    zc = _cond_heat(s.condenser, pc, ζ1, ζ2, hc, cs.h_dis, (x[ic + 4], x[ic + 5], x[ic + 6]), cs.m, m_v, s.Tw_in(t), mode.condenser)
+    return (ev = ev, xe = xe, le = le, cs = cs, m_v = m_v, zc = zc, ζ2 = ζ2)
 end
 
 """
-    loop_state(s::HeatPumpLoop, x, t) -> NamedTuple
+    loop_state(s::HeatPumpLoop, x, t, mode = CycleMode(TwoZone, Subcooled)) -> NamedTuple
 
 The evaporator loop's quantities (`evaporator`, see [`loop_state`](@ref) of an
-[`EvaporatorValveLoop`](@ref)), the condenser's (`condenser`, see [`CondenserLoop`](@ref)), the
-compressor's discharge enthalpy `h_dis` and power `W`, the heating capacity `Q_h` (to the water),
-`COP`, and the condensing temperature `Tc`, subcooling `ΔTsub`.
+[`EvaporatorValveLoop`](@ref)), the condenser's (`condenser`), the compressor flow `m_comp`, the
+valve flow `m_valve` (with flash gas reduced), the discharge enthalpy `h_dis` and power `W`, the
+heating capacity `Q_h` (to the water), `COP`, the condensing temperature `Tc`, the subcooling `ΔTsub`
+and the condenser outlet quality `x_c`.
 """
-function loop_state(s::HeatPumpLoop, x, t)
-    ic = _ic(s)
-    pc, ζ1, ζ2, hc = x[ic], x[ic + 1], x[ic + 2], x[ic + 3]
-    ev = _evaporator_view(s, pc, hc)
-    le = _loop_state_two_zone(ev, view(x, 1:(ic - 1)), t)
-    cs = _discharge(s, x[1], le.Tout, pc, le.m_out, t)
-    zc = _cond_heat(s.condenser, pc, ζ1, ζ2, hc, cs.h_out, (x[ic + 4], x[ic + 5], x[ic + 6]), le.m_out, le.m_in, s.Tw_in(t))
-    Qh = sum(zc.Qw)
-    return (evaporator = le, condenser = zc, h_dis = cs.h_out, W = cs.W, Q_h = Qh, COP = Qh / cs.W, Tc = zc.Td,
-            ΔTsub = zc.Tb - zc.T_out, Tw_out = zc.Tw_water[3], m_comp = le.m_out, m_valve = le.m_in)
+function loop_state(s::HeatPumpLoop, x, t, mode::CycleMode = NORMAL)
+    q = _cycle_states(s, x, t, mode)
+    Qh = sum(q.zc.Qw)
+    return (evaporator = q.le, condenser = q.zc, h_dis = q.cs.h_dis, W = q.cs.W, Q_h = Qh, COP = Qh / q.cs.W, Tc = q.zc.Td,
+            ΔTsub = q.zc.Tb - q.zc.T_out, x_c = q.zc.x_out, Tw_out = q.zc.Tw_water[3], m_comp = q.cs.m, m_valve = q.m_v)
 end
+loop_state(w::SwitchedLoop{<:HeatPumpLoop}, x, t) = loop_state(w.loop, x, t, mode_at(w, t))
 
-# refrigerant mass and internal energy of the circuit (evaporator + condenser)
-function _inventory(s::HeatPumpLoop, x, t = 0.0)
+# the refrigerant unknowns of a configuration: evaporator (p_e, ξ, h_1 … h_N) or flooded (p_e, h_out),
+# condenser (p_c, ζ₁, ζ₂, h_c) or with a two-phase outlet (p_c, ζ₁, h_c); their indices in x
+_ref_indices(s::HeatPumpLoop, mode::CycleMode) =
+    (_evap_indices(s, mode.evaporator)..., _cond_indices(_ic(s), mode.condenser)...)
+_evap_indices(s, m::EvaporatorMode) = m === Flooded ? (1, 2 + ncells(s.evaporator)) : ntuple(identity, 2 + ncells(s.evaporator))
+_cond_indices(ic, m::CondenserMode) = m === Subcooled ? (ic, ic + 1, ic + 2, ic + 3) : (ic, ic + 1, ic + 3)
+
+# all the conserved quantities of a configuration at the refrigerant unknowns z (the other states
+# from x): the evaporator's, then the condenser's
+function _cycle_conserved(s::HeatPumpLoop, z, x, idx, mode::CycleMode, t)
+    e, N = s.evaporator, ncells(s.evaporator)
+    y = _fill(x, z, idx)
     ic = _ic(s)
-    ev = _evaporator_view(s, x[ic], x[ic + 3])
-    Me, Ue = _inventory(ev, view(x, 1:(ic - 1)))
-    le = _loop_state_two_zone(ev, view(x, 1:(ic - 1)), t)
-    h_dis = _discharge(s, x[1], le.Tout, x[ic], le.m_out, t).h_out
-    c = _cond_conserved(s.condenser, x[ic], x[ic + 1], x[ic + 2], x[ic + 3], h_dis)
-    return (Me + c[1] + c[3] + c[5], Ue + c[2] + c[4] + c[6])
-end
-
-# all the conserved quantities as functions of the refrigerant states z = (p_e, ξ, h_1 … h_N, p_c, ζ₁,
-# ζ₂, h_c): the evaporator's (2N + 3) and the condenser's (8); the discharge enthalpy at the suction
-# state and mass flow of the compressor (speed at t)
-function _cycle_conserved(s::HeatPumpLoop, z, ::Val{N}, t) where {N}
-    e, r = s.evaporator, s.evaporator.refrigerant
-    pe, ξ = z[1], z[2]
-    hs = ntuple(k -> z[2 + k], Val(N))
-    pc, ζ1, ζ2, hc = z[N + 3], z[N + 4], z[N + 5], z[N + 6]
-    ce = _conserved(e, pe, ξ, hs, hc)
-    Tsuc = vapour_T_ph(r, pe, hs[N])
-    m = compressor_mass_flow(with_speed(s.compressor, s.speed(t)), r, pe, Tsuc, zero(pe), pc)
-    h_dis = _discharge(s, pe, Tsuc, pc, m, t).h_out
-    cc = _cond_conserved(s.condenser, pc, ζ1, ζ2, hc, h_dis)
+    pe, pc, ζ1, hc = y[1], y[ic], y[ic + 1], y[ic + 3]
+    flooded = mode.evaporator === Flooded
+    ce = flooded ? SVector(_conserved_flooded(e, pe, y[2 + N], hc)) : _conserved(e, pe, y[2], ntuple(k -> y[2 + k], Val(N)), hc)
+    cs = _compressor(s, pe, y[2 + N], pc, t, flooded)
+    cc = mode.condenser === Subcooled ? _cond_conserved(s.condenser, pc, ζ1, y[ic + 2], hc, cs.h_dis) :
+         _cond_conserved_tp(s.condenser, pc, ζ1, hc, cs.h_dis)
     return vcat(ce, cc)
 end
+# x with the entries at idx replaced by z (in the number type of z)
+_fill(x, z, idx) = [(k = findfirst(==(i), idx); k === nothing ? convert(eltype(z), x[i]) : z[k]) for i in eachindex(x)]
 
 """
-    dynamics!(dx, x, s::HeatPumpLoop, t)
+    dynamics!(dx, x, s::HeatPumpLoop, t, mode = CycleMode(TwoZone, Subcooled))
 
-Time derivatives of the closed circuit: the refrigerant block of evaporator and condenser from one
-mass matrix (ForwardDiff Jacobian of all the conserved quantities in all the refrigerant states),
-then the walls, the sensor path and the valve.
+Time derivatives of the closed circuit in the configuration `mode` ([`CycleMode`](@ref)): the
+refrigerant block of evaporator and condenser from one mass matrix (ForwardDiff Jacobian of all the
+conserved quantities in the active refrigerant unknowns), then the walls, pseudo-states, sensor path
+and valve.
 """
-function dynamics!(dx, x, s::HeatPumpLoop, t)
+function dynamics!(dx, x, s::HeatPumpLoop, t, mode::CycleMode = NORMAL)
     ic = _ic(s)
     N = ncells(s.evaporator)
-    if !all(isfinite, x) || x[1] <= 0 || x[2] <= 0 || x[2] >= 1 || x[ic] <= x[1] || x[ic + 1] <= 0 || x[ic + 2] <= 0 ||
-       x[ic + 1] + x[ic + 2] >= 1
+    two, sub = mode.evaporator === TwoZone, mode.condenser === Subcooled
+    if !all(isfinite, x) || x[1] <= 0 || x[ic] <= x[1] || x[ic + 1] <= 0 || x[ic + 1] >= 1 ||
+       (two && (x[2] <= 0 || x[2] >= 1)) || (sub && (x[ic + 2] <= 0 || x[ic + 1] + x[ic + 2] >= 1)) ||
+       (!sub && x[ic + 3] >= h_dew(s.condenser.refrigerant, x[ic]))
         fill!(dx, NaN)
         return nothing
     end
     e, c = s.evaporator, s.condenser
-    pc, ζ1, ζ2, hc = x[ic], x[ic + 1], x[ic + 2], x[ic + 3]
-    xe = view(x, 1:(ic - 1))
-    ev = _evaporator_view(s, pc, hc)
-    le = _loop_state_two_zone(ev, xe, t)
-    cs = _discharge(s, x[1], le.Tout, pc, le.m_out, t)
-    zc = _cond_heat(c, pc, ζ1, ζ2, hc, cs.h_out, (x[ic + 4], x[ic + 5], x[ic + 6]), le.m_out, le.m_in, s.Tw_in(t))
-    hs = _hs(ev, xe)
-    z0 = SVector(x[1], x[2], hs..., pc, ζ1, ζ2, hc)
-    J = ForwardDiff.jacobian(z -> _cycle_conserved(s, z, Val(N), t), z0)
-    nE = 2N + 3                                    # evaporator conserved quantities
-    nz = N + 6
-    A = MMatrix{N + 6, N + 6, eltype(J)}(undef)
-    b = MVector{N + 6, eltype(J)}(undef)
-    # evaporator rows (as `_dynamics_two_zone!`), over all the refrigerant columns
-    for j in 1:nz
-        A[1, j], A[2, j] = _total_rows(J, j, N)
+    q = _cycle_states(s, x, t, mode)
+    le, zc, cs, m_v, ev, xe = q.le, q.zc, q.cs, q.m_v, q.ev, q.xe
+    pe, pc, ζ1, hc = x[1], x[ic], x[ic + 1], x[ic + 3]
+    idx = _ref_indices(s, mode)
+    nz = length(idx)
+    z0 = SVector(ntuple(k -> x[idx[k]], Val(length(idx))))
+    J = ForwardDiff.jacobian(z -> _cycle_conserved(s, z, x, idx, mode, t), z0)
+    nE = two ? 2N + 3 : 2                          # evaporator conserved quantities
+    ne = two ? N + 2 : 2                           # evaporator unknowns
+    A = zeros(eltype(J), nz, nz)
+    b = zeros(eltype(J), nz)
+    m_c = cs.m
+    h_e = x[_ih(ev)]
+    if two
+        hs = _hs(ev, xe)
+        for j in 1:nz
+            A[1, j], A[2, j] = _total_rows(J, j, N)
+            for k in 1:N
+                A[2 + k, j] = _cell_row(J, j, k, N, pe, _h_prev(hs, le.hv, k), hs[k])
+            end
+        end
+        b[1] = m_v - m_c
+        b[2] = m_v * hc - m_c * hs[N] + le.Qr1 + le.Qr2
         for k in 1:N
-            A[2 + k, j] = _cell_row(J, j, k, N, x[1], _h_prev(hs, le.hv, k), hs[k])
+            b[2 + k] = m_c * (_h_prev(hs, le.hv, k) - hs[k]) + le.Qr_cells[k]
+        end
+    else
+        for j in 1:nz
+            A[1, j], A[2, j] = J[1, j], J[2, j]
+        end
+        b[1] = m_v - m_c
+        b[2] = m_v * hc - m_c * h_e + le.Qr1
+    end
+    hv, hl = zc.hd, zc.hb
+    if sub
+        for j in 1:nz
+            A[ne + 1, j] = J[nE + 1, j] + J[nE + 3, j] + J[nE + 5, j]
+            A[ne + 2, j] = J[nE + 2, j] + J[nE + 4, j] + J[nE + 6, j]
+            A[ne + 3, j] = J[nE + 2, j] - hv * J[nE + 1, j] + pc * J[nE + 7, j]
+            A[ne + 4, j] = J[nE + 6, j] - hl * J[nE + 5, j] + pc * J[nE + 8, j]
+        end
+        b[ne + 1] = m_c - m_v
+        b[ne + 2] = m_c * cs.h_dis - m_v * hc - sum(zc.Qr)
+        b[ne + 3] = m_c * (cs.h_dis - hv) - zc.Qr[1]
+        b[ne + 4] = m_v * (hl - hc) - zc.Qr[3]
+    else
+        for j in 1:nz
+            A[ne + 1, j] = J[nE + 1, j] + J[nE + 3, j]
+            A[ne + 2, j] = J[nE + 2, j] + J[nE + 4, j]
+            A[ne + 3, j] = J[nE + 2, j] - hv * J[nE + 1, j] + pc * J[nE + 5, j]
+        end
+        b[ne + 1] = m_c - m_v
+        b[ne + 2] = m_c * cs.h_dis - m_v * hc - zc.Qr[1] - zc.Qr[2]
+        b[ne + 3] = m_c * (cs.h_dis - hv) - zc.Qr[1]
+    end
+    dr = A \ b
+    # evaporator: refrigerant, walls (pseudo-states when flooded), sensor path, valve
+    iw = _iTw1(ev)
+    Cw = e.Cw
+    if two
+        for i in 1:(N + 2)
+            dx[i] = dr[i]
+        end
+        ξ, Tw1 = x[2], xe[iw]
+        tw = _tws(ev, xe)
+        dξ = dr[2]
+        Tb0 = (Tw1 + tw[1]) / 2
+        dx[iw] = ((le.Qb1 - le.Qr1) / Cw + dξ * (Tb0 - Tw1)) / ξ
+        for k in 1:N
+            Tl = k == 1 ? Tb0 : (tw[k - 1] + tw[k]) / 2
+            Tr = k == N ? tw[k] : (tw[k] + tw[k + 1]) / 2
+            vl, vr = (1 - (k - 1) / N) * dξ, (1 - k / N) * dξ
+            dx[iw + k] = ((le.Qb_cells[k] - le.Qr_cells[k]) / Cw - vl * (Tl - tw[k]) + vr * (Tr - tw[k])) / ((1 - ξ) / N)
+        end
+    else
+        dx[1], dx[2] = dr[1], zero(dr[1])
+        for k in 1:N
+            dx[2 + k] = dr[2]
+        end
+        dx[iw] = (le.Qb1 - le.Qr1) / Cw
+        for k in 1:N
+            dx[iw + k] = dx[iw]
         end
     end
-    b[1] = le.m_in - le.m_out
-    b[2] = le.m_in * hc - le.m_out * hs[N] + le.Qr1 + le.Qr2
-    for k in 1:N
-        b[2 + k] = le.m_out * (_h_prev(hs, le.hv, k) - hs[k]) + le.Qr_cells[k]
-    end
-    # condenser rows (as `dynamics!` of a `CondenserLoop`): its conserved quantities from row nE + 1
-    hv, hl = zc.hd, zc.hb
-    for j in 1:nz
-        A[N + 3, j] = J[nE + 1, j] + J[nE + 3, j] + J[nE + 5, j]
-        A[N + 4, j] = J[nE + 2, j] + J[nE + 4, j] + J[nE + 6, j]
-        A[N + 5, j] = J[nE + 2, j] - hv * J[nE + 1, j] + pc * J[nE + 7, j]
-        A[N + 6, j] = J[nE + 6, j] - hl * J[nE + 5, j] + pc * J[nE + 8, j]
-    end
-    m_c, m_v = le.m_out, le.m_in                   # compressor into the condenser, valve out of it
-    b[N + 3] = m_c - m_v
-    b[N + 4] = m_c * cs.h_out - m_v * hc - sum(zc.Qr)
-    b[N + 5] = m_c * (cs.h_out - hv) - zc.Qr[1]
-    b[N + 6] = m_v * (hl - hc) - zc.Qr[3]
-    dr = SMatrix(A) \ SVector(b)
-    # evaporator: refrigerant, walls, sensor path, valve
-    for i in 1:(N + 2)
-        dx[i] = dr[i]
-    end
-    ξ, Tw1 = x[2], xe[_iTw1(ev)]
-    tw = _tws(ev, xe)
-    dξ, Cw, iw = dr[2], e.Cw, _iTw1(ev)
-    Tb0 = (Tw1 + tw[1]) / 2
-    dx[iw] = ((le.Qb1 - le.Qr1) / Cw + dξ * (Tb0 - Tw1)) / ξ
-    for k in 1:N
-        Tl = k == 1 ? Tb0 : (tw[k - 1] + tw[k]) / 2
-        Tr = k == N ? tw[k] : (tw[k] + tw[k + 1]) / 2
-        vl, vr = (1 - (k - 1) / N) * dξ, (1 - k / N) * dξ
-        dx[iw + k] = ((le.Qb_cells[k] - le.Qr_cells[k]) / Cw - vl * (Tl - tw[k]) + vr * (Tr - tw[k])) / ((1 - ξ) / N)
-    end
     dxe = view(dx, 1:(ic - 1))
-    _delay_rates!(dxe, ev, xe, le, x[1])
+    _delay_rates!(dxe, ev, xe, le, pe)
     _valve_rates!(view(dxe, _iv(ev):(ic - 1)), s.valve, _sensed(ev, xe, le.Tsens), le.f, _valve_states(ev, xe))
     # condenser: refrigerant and walls
-    for i in 1:4
-        dx[ic + i - 1] = dr[N + 2 + i]
-    end
     Ccw = c.Cw
     T1, T2, T3 = x[ic + 4], x[ic + 5], x[ic + 6]
-    ds1, ds2 = dr[N + 4], dr[N + 4] + dr[N + 5]
-    Tb1, Tb2 = (T1 + T2) / 2, (T2 + T3) / 2
-    dx[ic + 4] = ((zc.Qr[1] - zc.Qw[1]) / Ccw + ds1 * (Tb1 - T1)) / ζ1
-    dx[ic + 5] = ((zc.Qr[2] - zc.Qw[2]) / Ccw + ds2 * (Tb2 - T2) - ds1 * (Tb1 - T2)) / ζ2
-    dx[ic + 6] = ((zc.Qr[3] - zc.Qw[3]) / Ccw - ds2 * (Tb2 - T3)) / (1 - ζ1 - ζ2)
+    Tb1 = (T1 + T2) / 2
+    dx[ic], dx[ic + 1] = dr[ne + 1], dr[ne + 2]
+    ds1 = dr[ne + 2]
+    if sub
+        dx[ic + 2], dx[ic + 3] = dr[ne + 3], dr[ne + 4]
+        ζ2 = x[ic + 2]
+        ds2 = ds1 + dr[ne + 3]
+        Tb2 = (T2 + T3) / 2
+        dx[ic + 4] = ((zc.Qr[1] - zc.Qw[1]) / Ccw + ds1 * (Tb1 - T1)) / ζ1
+        dx[ic + 5] = ((zc.Qr[2] - zc.Qw[2]) / Ccw + ds2 * (Tb2 - T2) - ds1 * (Tb1 - T2)) / ζ2
+        dx[ic + 6] = ((zc.Qr[3] - zc.Qw[3]) / Ccw - ds2 * (Tb2 - T3)) / (1 - ζ1 - ζ2)
+    else
+        dx[ic + 2], dx[ic + 3] = -ds1, dr[ne + 3]
+        dx[ic + 4] = ((zc.Qr[1] - zc.Qw[1]) / Ccw + ds1 * (Tb1 - T1)) / ζ1
+        dx[ic + 5] = ((zc.Qr[2] - zc.Qw[2]) / Ccw - ds1 * (Tb1 - T2)) / (1 - ζ1)
+        dx[ic + 6] = dx[ic + 5]
+    end
     return nothing
+end
+
+# refrigerant mass and internal energy of the circuit (evaporator + condenser) in a configuration
+function _inventory(s::HeatPumpLoop, x, t = 0.0, mode::CycleMode = NORMAL)
+    idx = _ref_indices(s, mode)
+    c = _cycle_conserved(s, [x[i] for i in idx], x, idx, mode, t)
+    if mode.evaporator === TwoZone
+        N = ncells(s.evaporator)
+        Me, Ue = c[1], c[2]
+        for k in 1:N
+            Me += c[2 + k]
+            Ue += c[2 + N + k]
+        end
+        nE = 2N + 3
+    else
+        Me, Ue, nE = c[1], c[2], 2
+    end
+    mode.condenser === Subcooled && return (Me + c[nE + 1] + c[nE + 3] + c[nE + 5], Ue + c[nE + 2] + c[nE + 4] + c[nE + 6])
+    return (Me + c[nE + 1] + c[nE + 3], Ue + c[nE + 2] + c[nE + 4])
 end
 
 """
     steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
 
-The closed circuit at rest with the refrigerant charge `M` [kg] (evaporator + condenser): the
-evaporator loop's rest equations at the condenser's pressure and outlet enthalpy, the condenser's
-energy and wall balances with the compressor flow in and the valve flow out, and the charge.
+The closed circuit at rest with the refrigerant charge `M` [kg] (evaporator + condenser), in the
+normal configuration: the evaporator loop's rest equations at the condenser's pressure and outlet
+enthalpy, the condenser's energy and wall balances with the compressor flow in and the valve flow
+out, and the charge.
 """
 function steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
     ic = _ic(s)
@@ -218,4 +327,59 @@ function steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
         r[ic + 3 + k] = (zc.Qr[k] - zc.Qw[k]) / Qs
     end
     return nothing
+end
+
+# switching: each component at its own zero crossing (the evaporator's on the evaporator states, the
+# condenser's on the condenser states)
+initial_mode(::HeatPumpLoop) = NORMAL
+SwitchedLoop(loop::HeatPumpLoop, mode::CycleMode = NORMAL; δ = 1e-3) =
+    SwitchedLoop(loop, Ref(mode), Tuple{Float64, CycleMode}[], mode, Float64(δ))
+dynamics!(dx, x, w::SwitchedLoop{<:HeatPumpLoop}, t) = dynamics!(dx, x, w.loop, t, w.mode[])
+
+"""
+    switch_conditions(s::HeatPumpLoop, x, mode, δ, t = 0.0) -> (evaporator, condenser)
+
+The zero crossings (upwards) that end each component's configuration (see [`switch_condition`](@ref));
+the condenser's also when its condensation zone falls to `δ` or the discharge reaches the dew point
+(wet compression after a deep floodback: the desuperheating zone vanishes): not configurations of
+the model, `simulate` stops there with a warning.
+"""
+function switch_conditions(s::HeatPumpLoop, x, mode::CycleMode, δ, t = 0.0)
+    ic = _ic(s)
+    ev = _evaporator_view(s, x[ic], x[ic + 3])
+    # hysteresis on both sides at the evaporator outlet: back from flooded only once the outlet is
+    # superheated by δ (in quality), not at x = 1 (likewise the condenser: back to subcooled at x = −δ) (the circuit can slide along the boundary: the valve
+    # over-feeding while the condenser drains, the outlet held at saturation)
+    ge = switch_condition(ev, view(x, 1:(ic - 1)), mode.evaporator, δ) - (mode.evaporator === Flooded ? δ : zero(δ))
+    # the condenser: its own switch, or its condensation zone vanishing (vapour on subcooled liquid,
+    # e.g. wet compression after a severe floodback: a configuration not modelled, the integration stops)
+    gc = _cond_switch_condition(s.condenser, view(x, ic:length(x)), mode.condenser, δ) - (mode.condenser === TwoPhaseOutlet ? δ : zero(δ))
+    gv = mode.condenser === Subcooled ? δ - x[ic + 2] : x[ic + 1] - (1 - δ)
+    return (ge, max(gc, gv, _wet_discharge(s, x, mode, δ, t)))
+end
+"""
+    switch_mode!(x, s::HeatPumpLoop, mode, δ, which) -> new mode
+
+Map the state at a switch of the component `which` (1: evaporator, 2: condenser); `nothing` when the
+condenser's condensation zone vanished (no configuration to switch to).
+"""
+# the discharge within δ (in quality) of the dew point: > 0
+function _wet_discharge(s::HeatPumpLoop, x, mode::CycleMode, δ, t)
+    ic = _ic(s)
+    ev = _evaporator_view(s, x[ic], x[ic + 3])
+    h_dis = _compressor(s, x[1], x[_ih(ev)], x[ic], t, mode.evaporator === Flooded).h_dis
+    r = s.condenser.refrigerant
+    hd, hl = h_dew(r, x[ic]), h_bubble(r, x[ic])
+    return (hd - h_dis) / (hd - hl) + δ
+end
+
+function switch_mode!(x, s::HeatPumpLoop, mode::CycleMode, δ, which::Int, t = 0.0)
+    ic = _ic(s)
+    if which == 1
+        ev = _evaporator_view(s, x[ic], x[ic + 3])
+        return CycleMode(switch_mode!(view(x, 1:(ic - 1)), ev, mode.evaporator, δ), mode.condenser)
+    end
+    ζ2 = mode.condenser === Subcooled ? x[ic + 2] : 1 - x[ic + 1]
+    (ζ2 <= 2δ || _wet_discharge(s, x, mode, δ, t) >= 0) && return nothing
+    return CycleMode(mode.evaporator, _cond_switch_mode!(view(x, ic:length(x)), s.condenser, mode.condenser, δ))
 end
