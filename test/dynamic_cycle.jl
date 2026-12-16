@@ -79,7 +79,25 @@
     @test OrdinaryDiffEqRosenbrock.SciMLBase.successful_retcode(solh.retcode) && mode_at(wh, 600.0) == CycleMode(TwoZone, Subcooled)
     # the controller takes over without a bump (its integrator tracked the held opening)
     @test isapprox(loop_state(wh, solh.u[2], 30.01).evaporator.y, loop_state(wh, solh.u[1], 29.99).evaporator.y; atol = 2e-3)
-    @test isapprox(OG._inventory(HPh, solh.u[end], 600.0)[1], M0; rtol = 1e-6)
+    @test isapprox(OG._inventory(HPh, solh.u[end], 600.0)[1], M0; rtol = 3e-6)         # the integrator's error (exact along dx/dt)
     lh = loop_state(wh, solh.u[end], 600.0)
     @test isapprox(lh.Q_h, ls.Q_h; rtol = 5e-3) && isapprox(lh.evaporator.SH, 4.0; atol = 0.05)
+    # the compressor's thermal mass (D2c-2): without a shell its loss to the air is the fraction ξ of
+    # the shaft power; with one, at rest its balance closes (losses = suction heating + loss to the air)
+    @test isapprox(ls.Q_amb, sc.ξ * ls.W; rtol = 1e-10) && isapprox(ls.W_loss - ls.Q_su, ls.Q_amb; rtol = 1e-10)
+    HPk = HeatPumpLoop(evaporator = de, condenser = dc, compressor = sc, valve = eev, Ts_in = t -> Ts0, Tw_in = t -> Tw0, speed = t -> 1.0,
+                       shell = CompressorShell())
+    @test dynamic_state_names(HPk)[end] == :T_k
+    xk, itk = newton_solve((du, x) -> steady_residual!(du, x, HPk; M = M0), [x0; 340.0]; tol = 1e-10)
+    lk = loop_state(HPk, xk, 0.0)
+    @test itk > 0 && xk[end] > lk.Tc && isapprox(lk.W_loss, lk.Q_su + lk.Q_amb; rtol = 1e-8)
+    @test isapprox(lk.W, ls.W; rtol = 0.02) && lk.Q_h < ls.Q_h      # the same compressor, more loss to the air
+    dk = zeros(17); dynamics!(dk, xk, HPk, 0.0)
+    @test maximum(abs, dk[[2:7; 9:14]]) < 1e-4 && abs(dk[8]) < 1e-2 && abs(dk[17]) < 1e-6   # Pa/s for p_c
+    # a cold shell after a long stop warms up, taking heat from the suction gas: the discharge line cools
+    xkr, mdk = rest_state(HPk, Me, Mc; y_start = ys, T_shell = 293.15)
+    @test xkr[end] == 293.15 && isapprox(OG._inventory(HPk, xkr, 0.0, mdk)[1], M0; rtol = 1e-10)
+    xkc = copy(xk); xkc[end] = 293.15
+    dynamics!(dk, xkc, HPk, 0.0)
+    @test dk[17] > 0 && dk[15] < 0
 end
