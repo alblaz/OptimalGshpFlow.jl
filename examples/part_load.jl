@@ -151,15 +151,17 @@ function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc
     sc = with_drive(sc_fixed, DRIVE_EFFICIENCY)
     Tb_d, Tw_d = season.Tb_cold, hc(hc.TOut_nominal).TRet
     d = part_point(r, sc_fixed, Tb_d, Tw_d, 1.0, nothing, (valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump))
-    Qd === nothing && (Qd = d.Q1)
-    _log(log, r.name, ": design heat output ", round(Qd), " W (machine: ", round(d.Q1), " W)")
+    # a new binding, not `Qd` reassigned: the per-mode closure below captures it, and a captured
+    # variable that is reassigned is boxed (`Any` in the closure)
+    Q_design = Qd === nothing ? d.Q1 : float(Qd)
+    _log(log, r.name, ": design heat output ", round(Q_design), " W (machine: ", round(d.Q1), " W)")
     res = map(modes) do mode
         u0 = d.u
         ops = []
         for b in sort(bins; by = b -> b.TOut)          # cold to warm: warm starts follow the season
             _log(log, r.name, " ", mode, " ", b.TOut - 273.15)
             # on/off: fixed-speed compressor, no frequency converter
-            o = bin_operation(r, mode === :inverter ? sc : sc_fixed, b, Qd; mode = mode, hc = hc, season = season, u0 = u0,
+            o = bin_operation(r, mode === :inverter ? sc : sc_fixed, b, Q_design; mode = mode, hc = hc, season = season, u0 = u0,
                               valve = valve, ignore = ignore, charge = charge, ΔTsub = ΔTsub, void = void, pump = pump, flows = flows)
             o === nothing && (@warn "$(r.name) $mode: no operating point at $(b.TOut - 273.15) °C"; continue)
             push!(ops, (o..., hours = b.hours))
@@ -167,7 +169,7 @@ function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc
         end
         mode => ops
     end
-    return (name = r.name, Qd = Qd, Qmachine = d.Q1, modes = res)
+    return (name = r.name, Qd = Q_design, Qmachine = d.Q1, modes = res)
 end
 
 """
