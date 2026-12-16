@@ -3077,6 +3077,10 @@ brine flow as found without the loss).
   small CR (warm bins) a controller's minimum run and stop times make long stops, the shell cools
   more (towards a cold start: 66 s of capacity per start) and a constant Cd underestimates the loss
   there; standby and crankcase-heater power during the stops not counted (both examples' seasons).
-- `part_load_season` does not compile on Julia 1.13.3 (inference of the function did not finish in
-  15 min, on main as on this branch; `bin_operation` called directly at top level: 4 s per bin):
-  the season here ran bin by bin at top level. Open bug, separate branch.
+- (Corrected 2026-12-16.) `part_load_season` compiles and runs: 66 s for both seasons in a fresh
+  session (30 s once compiled), the same SCOPs as above. The hang reported here came from the calling
+  script, not the example: the call sat in a closure (`open(io -> part_load_season(r290; log = io), …)`,
+  a helper function) over the non-constant global `r290`, so inference analysed the season with an
+  abstract refrigerant down into Clapeyron. Call it at top level or pass the refrigerant as an
+  argument. `Qd`, reassigned and captured by the per-mode closure, was boxed: a new binding now
+  (compile 66 → 62 s, within noise).
