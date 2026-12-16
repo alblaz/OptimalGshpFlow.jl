@@ -166,7 +166,7 @@ BulbTXV(model::ThermostaticValve; τ = 40.0, friction::Union{Nothing, ValveFrict
 
 """
     PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
-            T_mop = Inf, K_mop = 10.0, τp = nothing)
+            T_mop = Inf, K_mop = 10.0, τp = nothing, hold = nothing)
 
 Electronic valve (orifice of `model`) with a PI superheat controller: the opening
 `y = y0 + Kp (e + I/Ti)`, `e = SH_meas − SH_set` [K], clamped smoothly to `[y_min, 1]` with
@@ -182,10 +182,15 @@ superheat lagged with the time constant `τp` (state `Te_f`), as a filtered pres
 temperature–temperature measurement (the inlet sensor lagging like the outlet one); with the fast
 pressure and the slow temperature sensor (`τp = nothing`) a drop of the evaporating pressure reads
 as a rise of the superheat and the controller over-feeds the evaporator (floodback after a brine
-drop, docs/dev/ROADMAP.md); `τp` ≈ the outlet sensor's lag (`τs` plus the suction line's) matches
-the two signals.
+drop, docs/dev/ROADMAP.md). Lagging the pressure signal does not cure it: τp ≳ τs makes the loop
+hunt (D2b-2), so the option is off by default.
+Start function (`hold`, user 2026-12-16): a function of time returning an opening to hold, or `NaN`
+when the controller acts, as the start opening and start-up time of EEV drivers (at a compressor
+start the suction pressure falls within a second while the sensor still reads the pipe at rest: the
+controller would read a superheat and over-feed). While held the integrator tracks the held opening
+(time constant 0.1 s), so the controller takes over without a bump. E.g. `hold = t -> t < 60 ? 0.4 : NaN`.
 """
-struct PIValve{M <: ElectronicValve, T <: Real, P <: Union{Nothing, Real}}
+struct PIValve{M <: ElectronicValve, T <: Real, P <: Union{Nothing, Real}, H}
     model::M
     SH_set::T
     Kp::T
@@ -196,11 +201,12 @@ struct PIValve{M <: ElectronicValve, T <: Real, P <: Union{Nothing, Real}}
     T_mop::T                 # MOP: evaporating temperature above which the opening is capped (Inf: none)
     K_mop::T                 # [1/K]
     τp::P                    # pressure-signal filter [s] (nothing: none)
+    hold::H                  # start function: t -> opening held, NaN when the controller acts (nothing: none)
 end
 function PIValve(model::ElectronicValve; SH_set = model.SH_min, Kp = 0.05, Ti = 60.0, τs = 10.0, y0 = 0.6, y_min = model.y_close,
-                 T_mop = Inf, K_mop = 10.0, τp = nothing)
+                 T_mop = Inf, K_mop = 10.0, τp = nothing, hold = nothing)
     v = promote(float.((SH_set, Kp, Ti, τs, y0, y_min, T_mop, K_mop))...)
-    return PIValve(model, v..., τp === nothing ? nothing : oftype(v[1], τp))
+    return PIValve(model, v..., τp === nothing ? nothing : oftype(v[1], τp), hold)
 end
 
 n_valve_states(::BulbTXV{M, T, Nothing}) where {M, T} = 1
@@ -685,12 +691,17 @@ _dead_zone(e, H, w) = _smoothplus(e - H, w) - _smoothplus(-e - H, w)
 friction_band(s::EvaporatorValveLoop, x, t = 0.0) = _friction_band(s.valve, loop_state(s, x, t).f)
 _friction_band(v, f) = 0.0
 _friction_band(v::BulbTXV{M, T, <:ValveFriction}, f) where {M, T} = f.H
-function _valve_flow(v::PIValve, s, p, Te, xv)
+function _valve_flow(v::PIValve, s, p, Te, xv, t = nothing)
     SH = xv[1] - _measured_Te(v, Te, xv)
     yr = _pi_raw(v, SH, xv[2])
-    y = _smooth_clamp(yr, v.y_min, _mop_cap(v, Te, yr))
-    return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH, y), SH_meas = SH, y = y, y_raw = yr, Te = Te + zero(SH))
+    yh = _held(v, t)
+    y = isnan(yh) ? _smooth_clamp(yr, v.y_min, _mop_cap(v, Te, yr)) : yh + zero(yr)
+    return (m = valve_mass_flow(v.model, s.evaporator.refrigerant, s.pc, p, SH, y), SH_meas = SH, y = y, y_raw = yr, Te = Te + zero(SH),
+            held = !isnan(yh))
 end
+_valve_flow(v, s, p, Te, xv, t) = _valve_flow(v, s, p, Te, xv)
+# the opening held by the start function at t (NaN: the controller acts)
+_held(v::PIValve, t) = (v.hold === nothing || t === nothing) ? NaN : float(v.hold(t))
 # the evaporating temperature in the measured superheat: instantaneous, or filtered (state Te_f)
 _measured_Te(v::PIValve{M, T, Nothing}, Te, xv) where {M, T} = Te
 _measured_Te(v::PIValve{M, T, <:Real}, Te, xv) where {M, T} = xv[3]
@@ -726,7 +737,8 @@ function _valve_rates!(dx, v::BulbTXV{M, T, <:ValveFriction}, Tout, f, xv) where
 end
 function _valve_rates!(dx, v::PIValve, Tout, f, xv)
     dx[1] = (Tout - xv[1]) / v.τs
-    dx[2] = (f.SH_meas - v.SH_set) + (f.y - f.y_raw) / v.Kp
+    # held: the integrator tracks the held opening (y_raw → y in ≈ 0.1 s: d y_raw/dt ≈ (Kp/Ti) dI/dt)
+    dx[2] = f.held ? v.Ti / v.Kp * (f.y - f.y_raw) / 0.1 : (f.SH_meas - v.SH_set) + (f.y - f.y_raw) / v.Kp
     v.τp === nothing || (dx[3] = (f.Te - xv[3]) / v.τp)
     return nothing
 end
@@ -756,7 +768,7 @@ function _loop_state_two_zone(s::EvaporatorValveLoop, x, t)
     m_out = compressor_mass_flow(with_speed(s.compressor, sp), e.refrigerant, p, zp.Tout, zero(p), s.pc)
     Ts_in = s.Ts_in(t)
     q = _zone_heat(e, zp, p, ξ, hs, Tw1, _tws(s, x), Ts_in, m_out)
-    f = _valve_flow(s.valve, s, p, zp.Te, xv)
+    f = _valve_flow(s.valve, s, p, zp.Te, xv, t)
     Tsens = zp.Te + _sensed_superheat(s.outlet, zp.Tout - zp.Te, q.Qr1 + sum(q.Qr2), zp.Te)
     return (Te = zp.Te, Tout = zp.Tout, Tsens = Tsens, SH = zp.Tout - zp.Te, SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = q.Qb1, Qb2 = sum(q.Qb2), Qr1 = q.Qr1, Qr2 = sum(q.Qr2), Ts_m = q.Ts_m, Ts_out = q.Ts_out, Ts_in = Ts_in, speed = sp,
@@ -780,7 +792,7 @@ function _loop_state_flooded(s::EvaporatorValveLoop, x, t)
     Ts_in = s.Ts_in(t)
     # (x_out > 1 only in trial steps beyond the switch, the density's C¹ extension: no mist part there)
     z1 = _twophase_zone_heat(e, Ts_in, p, one(p), Te, Tw1, (s.h_in - hl) / (hv - hl), min(x_out, one(x_out)), m_out)
-    f = _valve_flow(s.valve, s, p, Te, xv)
+    f = _valve_flow(s.valve, s, p, Te, xv, t)
     return (Te = Te, Tout = Te, Tsens = Te, SH = zero(Te), SH_meas = f.SH_meas, m_in = f.m, y = f.y, m_out = m_out,
             Qb1 = z1.Qb, Qb2 = zero(z1.Qb), Qr1 = z1.Qr, Qr2 = zero(z1.Qr), Ts_m = Ts_in, Ts_out = z1.Ts_out, Ts_in = Ts_in,
             speed = sp, hv = hv, x_out = x_out, Qb_cells = _zeros(z1.Qb, Val(ncells(e))), Qr_cells = _zeros(z1.Qr, Val(ncells(e))), f = f)
