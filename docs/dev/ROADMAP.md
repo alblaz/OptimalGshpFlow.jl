@@ -2923,3 +2923,59 @@ Then (user: option 2, then 1):
   (−3 K step: at 62.8 s).
 Limits recorded: a two-phase discharge and a condenser without a condensation zone are not modelled;
 deep floodback needs a compressor model with liquid ingestion if it is to be followed.
+
+### D2c-1: start-up from rest (2026-12-16, `feature/cycle-onoff`)
+Choices (user): at a stop the electronic valve closes with the compressor and a discharge check
+valve holds the high side (sides isolated, Li & Alleyne 2010 case I; `assets/docs/`); brine pump
+stopped with the compressor (pre-run at start), heating circulator running; after a long stop each
+side a closed vessel at its secondary fluid's temperature; the off period itself and on/off cycles in
+D2c-2.
+- `side_charges(s, x)`: the charge of each side at the stop (reference point: 29.5 g low side,
+  180.4 g high side of 209.9 g). `rest_state(s, M_e, M_c)`: each side saturated at the brine / water
+  inlet temperature, mapped to a configuration with its mass conserved exactly: evaporator 61.5 kg/m³
+  against 83.8 kg/m³ for a full two-phase zone → two-zone (ξ = 0.70, saturated vapour above; dry
+  suction at the start); condenser 210 kg/m³ against 230 kg/m³ for a full condensation zone →
+  subcooled configuration with saturated liquid in a short last zone (no switch at the start; a
+  two-phase outlet there switched at once with an O(δ) charge error, 1 % in the test), the vapour
+  zone holding the rest. The sensor pipe at `T_pipe` (default the brine temperature).
+- **The PI from the start floods the evaporator in < 1 s**: the suction pressure falls (−2.3 →
+  −7.5 °C in 1 s) while the sensor still reads the pipe at rest, the measured superheat jumps to 5 K
+  and the controller opens 0.50 → 0.76 (valve 28 g/s against 18 g/s at the compressor). EEV drivers
+  hold a start opening for a start-up time for this reason: `PIValve(...; hold = t -> …)`, an opening
+  held (NaN: controller), the integrator tracking it (0.1 s) for a bumpless handover.
+- **A near-singular mass matrix with a flooded evaporator** (the stalls of the first runs, and
+  likely part of D2b-2's failures): the condenser's vapour zone inventory followed the evaporator
+  outlet (through the discharge enthalpy) and the evaporator's void the condenser outlet, at the
+  same instant; with wet suction a combination of both components' states changed no inventory
+  (scaled conditioning 10⁻⁶–10⁻⁹, the components' blocks alone 0.015–0.044). Fixed with the
+  **discharge and liquid lines** as fixed-mass mixing volumes (`M_dis` 4 g, `M_liq` 25 g: 1 m of
+  1/2" and 3/8" tube; τ ≈ 0.2 s and 1.2 s): the coupling through states with explicit rates, the
+  mass matrix block-diagonal. Steady results unchanged (Te −9.42 °C, Qh 5.90 kW, COP 4.00); 1.3 s of
+  start-up now 70 steps instead of a stall at dt 10⁻¹² s.
+- **Start-up at the reference point** (running opening 0.425; 600 s; wall 1–2 s per run):
+
+  | start opening, held | Qh 90 / 95 % | superheat ±0.5 K | deficit (s at full Qh) | COP ratio |
+  |---|---|---|---|---|
+  | 0.40, 30 s | 3 / 4 s | 149 s | 2.7 | 0.995 |
+  | 0.40, 60 s | 3 / 4 s | 179 s | 3.2 | 0.994 |
+  | 0.43, 60 s | 3 / 4 s | 113 s | 2.0 | 0.996 |
+  | 0.35, 60 s | 3 / 5 s | 230 s | 9.2 | 0.985 |
+  | 0.50, 60 s | floods at 2.6 s, fails at 4.4 s | | | |
+
+  A start opening at or below the running one: no switch, superheat up to 7–11 K and back to the
+  setpoint in 2–4 min, the charge conserved. Above it: flooding within seconds, then the condenser's
+  vapour zone grows 0.19 → 0.61 in 0.4 s as wet suction lowers the discharge (the zone's mean
+  enthalpy (h_in + h_v)/2 follows the inlet at once: the fictitious energy goes into the zone length)
+  and the run stops (a known limit of the lumped desuperheating zone; Li & Alleyne add a first-order
+  compressor flow lag, τ = 40 s, tuned).
+- **The capacity builds up in 3–5 s** and the start-up loss is 2–9 s of full capacity, ≪ the
+  EN 14825 default Cd = 0.9 (10 % of the output lost at cycling). The heat exchangers are light
+  (brazed plates) and the water side is quasi-steady; the slow parts of a real start are not in the
+  model: the compressor shell and oil (several kg of steel warming to the discharge temperature),
+  the pipes' walls, the water volume of the heating circuit up to the measured outlet, and the
+  refrigerant migration during long stops (case (b), a TXV or no check valve). D2c-2 should add the
+  compressor's thermal mass (first principles: shell mass and area) before quantifying Cd.
+- Inference: the closed cycle's `dynamics!` dispatched at run time since D2b-2 (the number of
+  active unknowns, hence the Jacobian's size, depended on the configuration, a run-time value): a
+  function barrier per configuration with the index tuple's length known to the compiler; JET clean
+  on `dynamics!`, `rest_state`, `side_charges`.

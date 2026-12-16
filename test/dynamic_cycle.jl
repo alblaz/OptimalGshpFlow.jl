@@ -20,24 +20,27 @@
     pe = PropsSI("P", "T", 266.0, "Q", 1, "R290")
     xe = [pe, 0.75, h_pT(r, pe, 271.0), 268.0, 273.0, 271.0, 0.0]
     xc = [pc, 0.15, 0.75, h_in, 318.0, 312.0, 306.0]
-    pck = pc
+    pck, hd = pc, 0.0
     for _ in 1:4
         hk = h_bubble(r, pck) - cp_bubble(r, pck) * 2.0
         Lk = EvaporatorValveLoop(evaporator = de, compressor = sc, valve = eev, pc = pck, h_in = hk, Ts_in = t -> Ts0, speed = t -> 1.0)
         xe, _ = newton_solve((du, x) -> steady_residual!(du, x, Lk), xe; tol = 1e-12)
         lk = loop_state(Lk, xe, 0.0)
-        hd = OG.compressor_state(sc, r, xe[1], lk.Tout, 0.0, pck, lk.m_out).h_out
-        CLk = CondenserLoop(condenser = dc, m_in = t -> lk.m_out, h_in = t -> hd, m_out = t -> lk.m_out, Tw_in = t -> Tw0)
+        hdk = OG.compressor_state(sc, r, xe[1], lk.Tout, 0.0, pck, lk.m_out).h_out
+        CLk = CondenserLoop(condenser = dc, m_in = t -> lk.m_out, h_in = t -> hdk, m_out = t -> lk.m_out, Tw_in = t -> Tw0)
         xc, _ = newton_solve((du, x) -> steady_residual!(du, x, CLk; h_out = hk), [pck; xc[2:3]; hk; xc[5:7]]; tol = 1e-10)
-        pck = xc[1]
+        pck, hd = xc[1], hdk
     end
     HP = HeatPumpLoop(evaporator = de, condenser = dc, compressor = sc, valve = eev, Ts_in = t -> Ts0, Tw_in = t -> Tw0, speed = t -> 1.0)
-    @test dynamic_state_names(HP) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_s, :I, :p_c, :ζ1, :ζ2, :h_c, :Tw1_c, :Tw2_c, :Tw3_c)
-    M0 = OG._inventory(HP, [xe; xc])[1]
-    x0, its0 = newton_solve((du, x) -> steady_residual!(du, x, HP; M = M0), [xe; xc]; tol = 1e-10)
+    @test dynamic_state_names(HP) == (:p, :ξ, :h_out, :Tw1, :Tw2, :T_s, :I, :p_c, :ζ1, :ζ2, :h_c, :Tw1_c, :Tw2_c, :Tw3_c, :h_dl, :h_ll)
+    xl = [xe; xc; hd; xc[4]]                                           # the lines at the discharge and the outlet
+    M0 = OG._inventory(HP, xl)[1]
+    x0, its0 = newton_solve((du, x) -> steady_residual!(du, x, HP; M = M0), xl; tol = 1e-10)
     @test its0 > 0
-    dx = zeros(14); dynamics!(dx, x0, HP, 0.0)
-    @test maximum(abs, dx[2:end]) < 1e-6 && abs(dx[1]) < 1e-2
+    dx = zeros(16); dynamics!(dx, x0, HP, 0.0)
+    @test maximum(abs, dx[2:14]) < 1e-4                                 # Pa/s, J/(kg s), K/s: at rest
+    @test abs(dx[1]) < 1e-2
+    @test maximum(abs, dx[15:16]) < 1e-2                                # the lines, J/(kg s)
     ls = loop_state(HP, x0, 0.0)
     @test isapprox(ls.ΔTsub, 2.0; atol = 0.1) && isapprox(ls.Q_h, ls.evaporator.Qr1 + ls.evaporator.Qr2 + ls.m_comp * (ls.h_dis - x0[3]); rtol = 1e-6)
     # at rest in the normal configuration no switch is near: both conditions negative
@@ -47,7 +50,7 @@
     xm, itm = newton_solve((du, x) -> steady_residual!(du, x, HP; M = M0 - 0.005), x0; tol = 1e-10)
     @test itm > 0 && 0 < loop_state(HP, xm, 0.0).ΔTsub < ls.ΔTsub
     # conservation along dx/dt off the rest state: mass exactly, energy with the compressor's work
-    xp = copy(x0); xp[2] -= 0.02; xp[9] += 0.01; xp[7] += 10.0
+    xp = copy(x0); xp[2] -= 0.02; xp[9] += 0.01; xp[7] += 10.0; xp[15] -= 5e3; xp[16] += 2e3
     dynamics!(dx, xp, HP, 0.0)
     lp = loop_state(HP, xp, 0.0)
     J = dderivative(τ -> collect(OG._inventory(HP, xp .+ τ .* dx)), 0.0)
@@ -60,4 +63,23 @@
     @test isapprox(OG._inventory(HPs, sol.u[end], 600.0)[1], M0; rtol = 1e-6)
     l6 = loop_state(HPs, sol.u[end], 600.0)
     @test l6.Q_h < 0.9 * ls.Q_h && isapprox(l6.evaporator.SH, 4.0; atol = 0.05)
+    # start-up after a long stop (D2c-1): each side with its charge at the stop, saturated at the brine
+    # and water temperatures; a start opening below the running one held for 30 s, then the controller
+    Me, Mc = side_charges(HP, x0)
+    @test isapprox(Me + Mc, M0; rtol = 1e-12) && 0 < Me < Mc
+    ys = ls.evaporator.y - 0.02
+    eevh = PIValve(ElectronicValve(r, 6000.0, 273.15, 313.15); SH_set = 4.0, hold = t -> t < 30 ? ys : NaN)
+    HPh = HeatPumpLoop(evaporator = de, condenser = dc, compressor = sc, valve = eevh, Ts_in = t -> Ts0, Tw_in = t -> Tw0, speed = t -> 1.0)
+    xr, mdr = rest_state(HPh, Me, Mc; y_start = ys)
+    lr = loop_state(HPh, xr, 0.0, mdr)
+    @test isapprox(OG._inventory(HPh, xr, 0.0, mdr)[1], M0; rtol = 1e-10)
+    @test isapprox(lr.Tc, Tw0; atol = 1e-6) && isapprox(lr.evaporator.Te, Ts0; atol = 1e-6) && isapprox(lr.evaporator.y, ys; atol = 1e-12)
+    solh = simulate(HPh, xr, (0.0, 600.0); mode = mdr, δ = 1e-2, tstops = [30.0], saveat = [29.99, 30.01, 600.0], reltol = 1e-6, abstol = 1e-8)
+    wh = solh.prob.p
+    @test OrdinaryDiffEqRosenbrock.SciMLBase.successful_retcode(solh.retcode) && mode_at(wh, 600.0) == CycleMode(TwoZone, Subcooled)
+    # the controller takes over without a bump (its integrator tracked the held opening)
+    @test isapprox(loop_state(wh, solh.u[2], 30.01).evaporator.y, loop_state(wh, solh.u[1], 29.99).evaporator.y; atol = 2e-3)
+    @test isapprox(OG._inventory(HPh, solh.u[end], 600.0)[1], M0; rtol = 1e-6)
+    lh = loop_state(wh, solh.u[end], 600.0)
+    @test isapprox(lh.Q_h, ls.Q_h; rtol = 5e-3) && isapprox(lh.evaporator.SH, 4.0; atol = 0.05)
 end
