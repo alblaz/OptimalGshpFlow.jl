@@ -13,7 +13,8 @@ Stockholm heating season, with the optimal brine flow at each operating point.
   (run fraction), above the maximum an electric backup heater (COP 1) covers the rest.
 - On/off: nominal speed, run fraction = demand / Q1; backup heater above full capacity.
 - Brine flow: the best of `PART_FLOWS` for each bin and mode (energy per delivered heat). Pumps run
-  with the compressor. No cycling losses, no standby or crankcase heater (steady state).
+  with the compressor. No standby or crankcase heater (steady state). Cycling losses: `season_scop(ops;
+  Cd)` (EN 14825's degradation coefficient in the bins where the machine cycles; none by default).
 SCOP = heat demand / (compressor + pumps + backup) over the season; pumps: brine (borehole and
 evaporator) and the condenser water side (`cycle_point`).
 
@@ -167,6 +168,21 @@ function part_load_season(r; modes = (:inverter, :onoff), bins = read_bins(), hc
         mode => ops
     end
     return (name = r.name, Qd = Qd, Qmachine = d.Q1, modes = res)
+end
+
+"""
+    season_scop(ops; Cd = 1.0)
+
+SCOP of one mode's bins (`part_load_season(…).modes`) with EN 14825's degradation coefficient `Cd`
+in the bins where the machine cycles (run fraction CR < 1): COP_cyc = COP CR/(Cd CR + 1 − Cd), the
+compressor's mean power W (Cd CR + 1 − Cd) instead of W CR (the pumps' unchanged; the optimal flow
+of each bin as found without the loss). `Cd = 1`: no cycling loss; the standard's default 0.9; the
+dynamic model's 0.985–0.993 at the reference point (`simulate_onoff`, ROADMAP D2c-2b).
+"""
+function season_scop(ops; Cd = 1.0)
+    Q = sum(o.Q * o.hours for o in ops)
+    E = sum((o.run > 0 ? o.E - o.Eh + o.Eh / o.run * (Cd * o.run + 1 - Cd) : o.E) * o.hours for o in ops)
+    return Q / E
 end
 
 function report_part_load(pl)
