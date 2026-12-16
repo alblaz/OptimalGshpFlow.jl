@@ -100,4 +100,18 @@
     xkc = copy(xk); xkc[end] = 293.15
     dynamics!(dk, xkc, HPk, 0.0)
     @test dk[17] > 0 && dk[15] < 0
+    # on/off cycling (D2c-2b): the shell cools over a stop; a periodic start opening; the degradation coefficient
+    @test isapprox(shell_after_stop(HPk, 350.0, HPk.shell.C / HPk.shell.UA_amb), 293.15 + (350.0 - 293.15) / ℯ; rtol = 1e-12)
+    @test shell_after_stop(HPh, 350.0, 600.0) === nothing
+    ph = PeriodicHold(0.4, 30.0, 1200.0; t0 = 600.0)
+    @test ph(610.0) == 0.4 && isnan(ph(700.0)) && ph(1810.0) == 0.4 && isnan(ph(100.0))
+    @test isapprox(degradation_coefficient(0.5 * 3600 * 5e3, 0.5 * 3600 * 1.25e3, 3600.0, 5e3, 1.25e3).Cd, 1.0; rtol = 1e-12)
+    dg = degradation_coefficient(0.5 * 3600 * 5e3, 0.5 * 3600 * 1.25e3 / (0.5 / (0.9 * 0.5 + 0.1)), 3600.0, 5e3, 1.25e3)
+    @test isapprox(dg.Cd, 0.9; rtol = 1e-12) && isapprox(dg.CR, 0.5; rtol = 1e-12)
+    # one start from the rest state at the stop's charges (the held opening of the start-up above): the
+    # heat and energy of the run, short of the steady values by the start-up's deficit
+    cyc, solc = simulate_onoff(HPh, x0, 120.0, 0.0, 1; reltol = 1e-6, abstol = 1e-8)
+    c1 = cyc[1]
+    @test OrdinaryDiffEqRosenbrock.SciMLBase.successful_retcode(c1.retcode) && isapprox(c1.M_e + c1.M_c, M0; rtol = 1e-12)
+    @test 0.95 * 120 * ls.Q_h < c1.Q < 120 * ls.Q_h && 0.95 * 120 * ls.W < c1.W < 1.05 * 120 * ls.W
 end

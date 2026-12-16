@@ -3017,3 +3017,42 @@ Results at the reference point (Te −9.4 °C, Tc 37.4 °C):
 - Tests: steady balance of the shell, its rest, a cold shell cooling the discharge line; the
   closed-cycle test file 64 → 66 s (one more loop type). JET clean with a shell (`dynamics!`,
   `steady_residual!`, `loop_state`).
+
+### D2c-2b: on/off cycles and Cd (2026-12-16, `feature/onoff-cycles`)
+
+`simulate_onoff(s, x0, t_on, t_off, n)` (extension): from a running state stopped at t = 0, `n` cycles of
+a stop and a run. A stop carries over only the side charges (`side_charges` at the stop) and the
+shell's temperature (`shell_after_stop`: exponential to the air, C/UA_amb ≈ 77 min); each start from
+`rest_state`. The sides at rest at each start: the condenser against the flowing water (circulator
+on) settles in seconds (plate ≈ kJ/K against ≈ 10³ W/K), the evaporator after the brine pump's
+pre-run. `PeriodicHold(y, t_hold, period; t0)`: the start opening at each start.
+`degradation_coefficient(Q, W, period, Q_ss, W_ss)`: EN 14825's `COP_cyc/COP_ss = CR/(Cd CR + 1 − Cd)`
+solved for Cd.
+
+Reference point (Te −9.4 °C, Tc 37.4 °C, Q_ss 5.82 kW with the shell), start opening 0.40 for 30 s;
+periodic state (8–16 cycles; the shell's temperature at the start settles over ≈ 10 cycles):
+
+| on / off [min] | shell at start | deficit per start | CR | Cd |
+|---|---|---|---|---|
+| 10 / 10, no shell | – | 1.6 s | 0.499 | 0.9975 |
+| 5 / 5 | 58 °C | 5.0 s | 0.492 | 0.986 |
+| 10 / 10 | 56 °C | 8.5 s | 0.493 | 0.988 |
+| 20 / 20 | 53 °C | 15.3 s | 0.494 | 0.989 |
+| 30 / 10 | 66 °C | 10.4 s | 0.746 | 0.985 |
+| 10 / 30 | 39 °C | 14.1 s | 0.244 | 0.993 |
+
+- The model's cycling loss is 1–1.5 % (Cd 0.985–0.993) against EN 14825's default Cd = 0.9 (≈ 9 % at
+  CR = 0.5). The shell is the main part (×5 the loss without it); the refrigerant side's start-up is
+  seconds.
+- Not counted (outside the model or the assumptions): the power during the stop (controls standby, a
+  crankcase heater: 30 W over a 10-min stop ≈ 0.5 % of the cycle's heat), the pumps' run-on and
+  pre-run, the heat the high side gives to the water during the stop (a gain, kJ), the water
+  volume between the condenser and the measurement, the refrigerant dissolved in the oil leaving at
+  the start, refrigerant migration (sides isolated by assumption). The default 0.9 is a conservative
+  value for when Cd is not measured; the model suggests a well-isolated machine cycling a few times per
+  hour loses far less.
+- Next candidates: a season SCOP with the model's Cd against 0.9 (the bins below the minimum
+  capacity), a crankcase heater in the stop (P_ch in the shell's balance), the oil's refrigerant.
+- Tests: `PeriodicHold`, `shell_after_stop`, `degradation_coefficient` (Cd = 1 and 0.9 recovered), one
+  run of `simulate_onoff` (charges, heat and energy); the closed-cycle file unchanged (67 s: no new
+  loop type).

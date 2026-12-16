@@ -625,3 +625,67 @@ function _rest_valve_states(v::PIValve, Te, T_pipe, y_start)
 end
 _rest_valve_states(v::BulbTXV{M, T, Nothing}, Te, T_pipe, y_start) where {M, T} = [T_pipe]
 _rest_valve_states(v, Te, T_pipe, y_start) = Float64[]
+
+# on/off cycling (D2c-2b, user 2026-12-16): at a stop the valve closes with the compressor and a check
+# valve isolates the sides; the circulator keeps the water flowing through the condenser, which reaches
+# the water temperature within seconds (its wall and refrigerant against the water flow's capacity
+# rate), and the brine pump's pre-run brings the evaporator to the brine temperature before the start.
+# What a stop carries over to the next start: the charge of each side (as at the stop) and the
+# compressor shell's temperature, cooling to the air (no flow) over its own time constant C/UA_amb.
+
+"""
+    PeriodicHold(y, t_hold, period; t0 = 0.0)
+
+Start function of a [`PIValve`](@ref) (`hold`) for on/off cycling: the opening `y` held for `t_hold`
+[s] after each start at `t0 + k period`, then the controller (NaN).
+"""
+struct PeriodicHold{T <: Real}
+    y::T
+    t_hold::T
+    period::T
+    t0::T
+end
+PeriodicHold(y, t_hold, period; t0 = 0.0) = PeriodicHold(promote(float.((y, t_hold, period, t0))...)...)
+(h::PeriodicHold)(t) = mod(t - h.t0, h.period) < h.t_hold ? h.y : oftype(h.y, NaN)
+
+"""
+    shell_after_stop(s::HeatPumpLoop, T_k, t_off) -> T_k
+
+The compressor shell's temperature after a stop of `t_off` [s] from `T_k` [K]: cooling to the air
+(`C dT/dt = −UA_amb (T − T_amb)`, no refrigerant flow). `nothing` without a [`CompressorShell`](@ref).
+"""
+shell_after_stop(s::HeatPumpLoop, T_k, t_off) = _shell_after_stop(s.shell, T_k, t_off)
+_shell_after_stop(::Nothing, T_k, t_off) = nothing
+_shell_after_stop(k::CompressorShell, T_k, t_off) = k.T_amb + (T_k - k.T_amb) * exp(-k.UA_amb * t_off / k.C)
+
+"""
+    degradation_coefficient(Q, W, period, Q_ss, W_ss) -> (; Cd, CR, COP_ratio)
+
+The cycling degradation coefficient of EN 14825 from a cycle of length `period` [s] delivering the
+heat `Q` [J] with the electric energy `W` [J], against the steady capacity `Q_ss` and power `W_ss`
+[W]: the capacity ratio `CR = Q/(Q_ss period)` and `COP_cyc/COP_ss = CR/(Cd CR + 1 − Cd)` solved
+for `Cd` (1: no loss; the standard's default 0.9).
+"""
+function degradation_coefficient(Q, W, period, Q_ss, W_ss)
+    CR = Q / (Q_ss * period)
+    ρ = (Q / W) / (Q_ss / W_ss)
+    return (Cd = (1 - CR / ρ) / (1 - CR), CR = CR, COP_ratio = ρ)
+end
+
+"""
+    simulate_onoff(s::HeatPumpLoop, x0, t_on, t_off, n; mode = CycleMode(TwoZone, Subcooled), y_start = 0.5,
+                   dt = 0.25, δ = 1e-2, alg, kwargs...) -> (cycles, sol)
+
+On/off cycling from the running state `x0` (configuration `mode`) stopped at `t = 0` (needs
+`OrdinaryDiffEqRosenbrock`): `n` cycles of a stop of `t_off` and a run of `t_on` [s]. Each start from
+[`rest_state`](@ref) with the side charges at the stop ([`side_charges`](@ref)) and the shell cooled
+over the stop ([`shell_after_stop`](@ref)); a [`PIValve`](@ref) with a [`PeriodicHold`](@ref)
+(`t0 = t_off`, period `t_on + t_off`) starts at its held opening (else at `y_start`). `cycles`: per
+cycle the start `t_start`, the heat `Q` and electric energy `W` [J] of the run (trapezoids at
+`dt`), the shell's temperature at the start `T_shell`, the side charges `M_e`, `M_c` and the
+`retcode`; `sol` the last run. With a steady reference see [`degradation_coefficient`](@ref).
+Assumptions: the sides at rest at each start (stops of minutes: the condenser against the flowing
+water, the evaporator after the brine pump's pre-run); the heat the high side gives to the water
+during the stop and the brine pump's and circulator's power not counted.
+"""
+function simulate_onoff end
