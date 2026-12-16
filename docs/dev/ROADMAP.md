@@ -3056,3 +3056,27 @@ periodic state (8–16 cycles; the shell's temperature at the start settles over
 - Tests: `PeriodicHold`, `shell_after_stop`, `degradation_coefficient` (Cd = 1 and 0.9 recovered), one
   run of `simulate_onoff` (charges, heat and energy); the closed-cycle file unchanged (67 s: no new
   loop type).
+
+### Season SCOP with the cycling loss (2026-12-16, `feature/scop-cd`)
+
+`season_scop(ops; Cd)` (examples/part_load.jl): EN 14825's degradation coefficient in the bins where
+the machine cycles (CR < 1), the compressor's mean power W (Cd CR + 1 − Cd) instead of W CR, applied
+to the season of `part_load_season` (Stockholm bins, R290, design output 5.23 kW; each bin's optimal
+brine flow as found without the loss).
+
+| mode | heat in cycling bins | heat-weighted CR there | SCOP Cd = 1 | 0.99 | 0.985 | 0.9 |
+|---|---|---|---|---|---|---|
+| on/off | 99.9 % | 0.35 | 4.77 | 4.64 (−2.6 %) | 4.58 (−3.9 %) | 3.75 (−21 %) |
+| inverter (min speed 0.3) | 47 % (≥ 3 °C) | 0.64 | 5.98 | 5.96 (−0.4 %) | 5.95 (−0.6 %) | 5.75 (−3.9 %) |
+
+- The default Cd = 0.9 changes the on/off machine's SCOP by −21 % (the formula's loss grows as
+  (1 − Cd)(1 − CR)/CR: × 1.5 at CR 0.2, × 5.9 at CR 0.02), the model's Cd by −3 to −4 %; the
+  inverter's gap to the on/off machine (+25 % at Cd = 1) becomes +53 % with the default, +28–30 %
+  with the model's.
+- Limits: the model's Cd is from the reference point at CR 0.25–0.75 and cycles of 10–40 min; at
+  small CR (warm bins) a controller's minimum run and stop times make long stops, the shell cools
+  more (towards a cold start: 66 s of capacity per start) and a constant Cd underestimates the loss
+  there; standby and crankcase-heater power during the stops not counted (both examples' seasons).
+- `part_load_season` does not compile on Julia 1.13.3 (inference of the function did not finish in
+  15 min, on main as on this branch; `bin_operation` called directly at top level: 4 s per bin):
+  the season here ran bin by bin at top level. Open bug, separate branch.
