@@ -189,9 +189,30 @@ struct CycleCd{V <: AbstractVector}
 end
 function (c::CycleCd)(CR)
     CR >= 1 && return one(CR)
-    ρ = CR <= c.CR[1] ? c.ρ[1] : CR >= c.CR[end] ? c.ρ[end] :
-        (k = searchsortedlast(c.CR, CR); c.ρ[k] + (CR - c.CR[k]) * (c.ρ[k + 1] - c.ρ[k]) / (c.CR[k + 1] - c.CR[k]))
-    return (1 - CR / ρ) / (1 - CR)
+    return _cd_from_ratio(CR, cop_ratio(c, CR))
+end
+cop_ratio(c::CycleCd, CR) = CR <= c.CR[1] ? c.ρ[1] : CR >= c.CR[end] ? c.ρ[end] :
+    (k = searchsortedlast(c.CR, CR); c.ρ[k] + (CR - c.CR[k]) * (c.ρ[k + 1] - c.ρ[k]) / (c.CR[k + 1] - c.CR[k]))
+_cd_from_ratio(CR, ρ) = (1 - CR / ρ) / (1 - CR)
+
+"""
+    CycleCdMap(TOut, tables)
+
+[`CycleCd`](@ref) tables at the outdoor temperatures `TOut` [K] (ascending) of a season's bins: the
+COP ratio interpolated linearly in the outdoor temperature between the tables (held beyond the
+ends), then Cd as in `CycleCd`. Called as `Cd(CR, TOut)`; [`season_scop`](@ref) passes each bin's.
+"""
+struct CycleCdMap{V <: AbstractVector, C <: CycleCd}
+    TOut::V
+    tables::Vector{C}
+end
+function (c::CycleCdMap)(CR, TOut)
+    CR >= 1 && return one(CR)
+    T = c.TOut
+    ρ = TOut <= T[1] ? cop_ratio(c.tables[1], CR) : TOut >= T[end] ? cop_ratio(c.tables[end], CR) :
+        (k = searchsortedlast(T, TOut); w = (TOut - T[k]) / (T[k + 1] - T[k]);
+         (1 - w) * cop_ratio(c.tables[k], CR) + w * cop_ratio(c.tables[k + 1], CR))
+    return _cd_from_ratio(CR, ρ)
 end
 
 # the dynamic model's cycles (examples/cycling_cd.jl, 2026-12-16): R290 reference machine with the
@@ -199,6 +220,19 @@ end
 # (CD_MODEL_5MIN), periodic state; run fraction and COP ratio by energy
 const CD_MODEL = CycleCd([0.0483, 0.0969, 0.1948, 0.3432, 0.4929, 0.7443, 1.0], [0.972, 0.9739, 0.978, 0.9833, 0.9877, 0.9932, 1.0])
 const CD_MODEL_5MIN = CycleCd([0.0482, 0.0966, 0.1943, 0.3424, 0.4919, 0.7426, 1.0], [0.9684, 0.9707, 0.9752, 0.981, 0.9855, 0.9909, 1.0])
+
+# the same cycles at the season's cycling bins (examples/cycling_cd.jl `CD_POINTS`, 2026-12-21; 10-min
+# run, superheat PI gain scheduled with the mass flow): on/off at full speed at outdoor −6 / +3 /
+# +12 °C, the inverter at its minimum speed (0.3) at +6 / +12 °C (it cycles from ≈ +3 °C)
+const CD_MODEL_ONOFF = CycleCdMap([267.15, 276.15, 285.15],
+    [CycleCd([0.0485, 0.0972, 0.1953, 0.3438, 0.4935, 0.7448, 1.0], [0.9748, 0.9765, 0.9802, 0.985, 0.9888, 0.9938, 1.0]),
+     CycleCd([0.0486, 0.0975, 0.1958, 0.3445, 0.4942, 0.7454, 1.0], [0.9779, 0.9795, 0.9828, 0.9869, 0.9903, 0.9945, 1.0]),
+     CycleCd([0.0488, 0.0977, 0.1962, 0.3451, 0.4949, 0.7459, 1.0], [0.9812, 0.9826, 0.9855, 0.989, 0.9918, 0.9953, 1.0])])
+const CD_MODEL_INVERTER = CycleCdMap([279.15, 285.15],
+    [CycleCd([0.0493, 0.0987, 0.1976, 0.3465, 0.4959, 0.7458, 1.0], [0.9869, 0.9874, 0.9886, 0.9903, 0.9919, 0.9941, 1.0]),
+     CycleCd([0.0493, 0.0987, 0.1977, 0.3467, 0.4962, 0.7461, 1.0], [0.9875, 0.988, 0.9891, 0.9908, 0.9923, 0.9944, 1.0])])
+# per mode, for `report_stop_losses` and `season_scop(ops; Cd = CD_MODEL_POINTS[mode])`
+const CD_MODEL_POINTS = (inverter = CD_MODEL_INVERTER, onoff = CD_MODEL_ONOFF)
 
 #= Stop-period losses (user, 2026-12-21): EN 14825 counts, besides the cycling loss, the power drawn
 while the compressor is off: crankcase heater (P_CK), standby (P_SB), thermostat-off and off modes.
@@ -226,18 +260,24 @@ side at `Tsat_summer`.
 =#
 const SHELL_CYCLE_CR = [0.05, 0.1, 0.2, 0.35, 0.5, 0.75]
 const SHELL_RESTART_EXCESS = [1.0, 5.0, 15.0, 26.0, 36.0, 48.0]   # T_k at restart − 20 °C [K], cycling_cd 10 min
+# at the minimum speed 0.3 (the inverter's cycles, `CD_POINTS` inverter_mid/warm): smaller losses into the shell
+const SHELL_RESTART_EXCESS_MIN_SPEED = [0.3, 1.2, 3.5, 6.7, 9.6, 13.6]
 const HOURS_YEAR = 8760.0
 
 """
     StopLosses(; heater = :thermostat, P_heater = 30.0, ΔT_heater = 10.0, T_enclosure = 293.15,
-               P_standby = 8.0, summer = false, Tsat_summer = 282.15, shell = CompressorShell(), t_on = 600.0)
+               P_standby = 8.0, summer = false, Tsat_summer = 282.15, shell = CompressorShell(), t_on = 600.0,
+               restart_excess = SHELL_RESTART_EXCESS)
 
 Power drawn while the compressor is off, for [`season_scop`](@ref): crankcase heater (`heater`
 `:thermostat`, `:always` or `:none`, rated `P_heater` [W], target `ΔT_heater` [K] above the low side's
 saturation at rest), standby `P_standby` [W] (assumption: no data), enclosure temperature
-`T_enclosure` [K], shell `shell` ([`CompressorShell`](@ref): C, UA_amb), minimum run time `t_on` [s].
+`T_enclosure` [K], shell `shell` ([`CompressorShell`](@ref): C, UA_amb), minimum run time `t_on` [s];
+`restart_excess`: the shell's temperature above 20 °C at restart of the periodic cycles at
+`SHELL_CYCLE_CR` (full speed `SHELL_RESTART_EXCESS`, the inverter's minimum speed
+`SHELL_RESTART_EXCESS_MIN_SPEED`).
 """
-struct StopLosses{T <: Real, S <: CompressorShell}
+struct StopLosses{T <: Real, S <: CompressorShell, V <: AbstractVector{T}}
     heater::Symbol
     P_heater::T
     ΔT_heater::T
@@ -247,18 +287,23 @@ struct StopLosses{T <: Real, S <: CompressorShell}
     Tsat_summer::T
     shell::S
     t_on::T
+    restart_excess::V
 end
 function StopLosses(; heater = :thermostat, P_heater = 30.0, ΔT_heater = 10.0, T_enclosure = 293.15, P_standby = 8.0,
-                    summer = false, Tsat_summer = 282.15, shell = CompressorShell(), t_on = 600.0)
+                    summer = false, Tsat_summer = 282.15, shell = CompressorShell(), t_on = 600.0,
+                    restart_excess = SHELL_RESTART_EXCESS)
     heater in (:thermostat, :always, :none) || throw(ArgumentError("StopLosses: heater :thermostat, :always or :none"))
     T = promote_type(typeof.(float.((P_heater, ΔT_heater, T_enclosure, P_standby, Tsat_summer, t_on)))...)
-    return StopLosses{T, typeof(shell)}(heater, P_heater, ΔT_heater, T_enclosure, P_standby, summer, Tsat_summer, shell, t_on)
+    length(restart_excess) == length(SHELL_CYCLE_CR) || throw(ArgumentError("StopLosses: one restart excess per SHELL_CYCLE_CR"))
+    X = convert(Vector{T}, restart_excess)
+    return StopLosses{T, typeof(shell), typeof(X)}(heater, P_heater, ΔT_heater, T_enclosure, P_standby, summer, Tsat_summer, shell,
+                                                   t_on, X)
 end
 
 # the shell's excess over the enclosure at the start of a stop of a cycle at run fraction CR
 function _shell_excess_at_stop(s::StopLosses, CR)
     τ = s.shell.C / s.shell.UA_amb
-    X = [SHELL_RESTART_EXCESS[i] * exp(s.t_on * (1 - c) / c / τ) for (i, c) in enumerate(SHELL_CYCLE_CR)]
+    X = [s.restart_excess[i] * exp(s.t_on * (1 - c) / c / τ) for (i, c) in enumerate(SHELL_CYCLE_CR)]
     CR <= SHELL_CYCLE_CR[1] && return X[1]
     CR >= SHELL_CYCLE_CR[end] && return X[end]
     k = searchsortedlast(SHELL_CYCLE_CR, CR)
@@ -309,42 +354,48 @@ in the bins where the machine cycles (run fraction CR < 1): COP_cyc = COP CR/(Cd
 compressor's mean power W (Cd CR + 1 − Cd) instead of W CR (the pumps' unchanged; the optimal flow
 of each bin as found without the loss). `Cd = 1`: no cycling loss; the standard's default 0.9; the
 dynamic model's 0.985–0.993 at the reference point (`simulate_onoff`, ROADMAP D2c-2b). `Cd` may be a
-function of the run fraction CR (e.g. `CD_MODEL`, a [`CycleCd`](@ref): the model's with a minimum run time).
+function of the run fraction CR (e.g. `CD_MODEL`, a [`CycleCd`](@ref): the model's with a minimum run time),
+or a [`CycleCdMap`](@ref) of CR and the bin's outdoor temperature (`CD_MODEL_POINTS.inverter`, `.onoff`).
 `stops`: a [`StopLosses`](@ref) adds the crankcase heater and standby while the compressor is off
 (`nothing`: none).
 """
 function season_scop(ops; Cd = 1.0, stops = nothing)
     Q = sum(o.Q * o.hours for o in ops)
-    E = sum((o.run > 0 ? o.E - o.Eh + o.Eh / o.run * (_cd(Cd, o.run) * o.run + 1 - _cd(Cd, o.run)) : o.E) * o.hours for o in ops)
+    E = sum((o.run > 0 ? o.E - o.Eh + o.Eh / o.run * (_cd(Cd, o) * o.run + 1 - _cd(Cd, o)) : o.E) * o.hours for o in ops)
     if stops !== nothing
         e = stop_energy(ops, stops)
         E += e.heater + e.standby
     end
     return Q / E
 end
-_cd(Cd::Real, CR) = Cd
-_cd(Cd, CR) = CR >= 1 ? one(CR) : Cd(CR)
+_cd(Cd::Real, o) = Cd
+_cd(Cd, o) = o.run >= 1 ? one(o.run) : _cd_call(Cd, o)
+_cd_call(Cd, o) = Cd(o.run)
+_cd_call(Cd::CycleCdMap, o) = Cd(o.run, o.TOut)
 
 """
-    report_stop_losses(pl; Cd = CD_MODEL)
+    report_stop_losses(pl; Cd = CD_MODEL_POINTS)
 
 SCOP of each mode without and with the stop-period losses (thermostat and always-on heater, 20 and
-5 °C enclosure, 8 W standby), with the cycling loss `Cd`.
+5 °C enclosure, 8 W standby), with the cycling loss `Cd` (a NamedTuple by mode, or one for both);
+the inverter's shell restart temperatures at its minimum speed.
 """
-function report_stop_losses(pl; Cd = CD_MODEL)
-    cases = (("standby only", StopLosses(heater = :none)),
-             ("thermostat, 20 °C", StopLosses()),
-             ("thermostat, 5 °C", StopLosses(T_enclosure = 278.15)),
-             ("always on, 20 °C", StopLosses(heater = :always)),
-             ("thermostat, 5 °C, summer", StopLosses(T_enclosure = 278.15, summer = true)),
-             ("always on, summer", StopLosses(heater = :always, summer = true)))
+function report_stop_losses(pl; Cd = CD_MODEL_POINTS)
     for (mode, ops) in pl.modes
-        s0 = season_scop(ops; Cd)
-        @printf("%-9s SCOP %.3f (Cd: %s), compressor off %.0f h of %.0f\n", mode, s0, Cd isa Real ? string(Cd) : "model",
+        X = mode === :inverter ? SHELL_RESTART_EXCESS_MIN_SPEED : SHELL_RESTART_EXCESS
+        cases = (("standby only", StopLosses(heater = :none, restart_excess = X)),
+                 ("thermostat, 20 °C", StopLosses(restart_excess = X)),
+                 ("thermostat, 5 °C", StopLosses(T_enclosure = 278.15, restart_excess = X)),
+                 ("always on, 20 °C", StopLosses(heater = :always, restart_excess = X)),
+                 ("thermostat, 5 °C, summer", StopLosses(T_enclosure = 278.15, summer = true, restart_excess = X)),
+                 ("always on, summer", StopLosses(heater = :always, summer = true, restart_excess = X)))
+        Cdm = Cd isa NamedTuple ? Cd[mode] : Cd
+        s0 = season_scop(ops; Cd = Cdm)
+        @printf("%-9s SCOP %.3f (Cd: %s), compressor off %.0f h of %.0f\n", mode, s0, Cdm isa Real ? string(Cdm) : "model",
                 sum((1 - o.run) * o.hours for o in ops), sum(o.hours for o in ops))
         for (label, s) in cases
             e = stop_energy(ops, s)
-            sc = season_scop(ops; Cd, stops = s)
+            sc = season_scop(ops; Cd = Cdm, stops = s)
             @printf("  %-26s heater %6.1f kWh  standby %5.1f kWh  SCOP %.3f (%+.1f %%)\n", label, e.heater / 1e3, e.standby / 1e3,
                     sc, 100 * (sc / s0 - 1))
         end

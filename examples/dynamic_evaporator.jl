@@ -24,7 +24,7 @@ using OrdinaryDiffEqRosenbrock, LinearAlgebra
 
 # the steady closed cycle without refrigerant pressure drop (scroll, brine flow Vf × design): the
 # boundary conditions of the loop (pc, h_liq, brine inlet) and the evaporator state for a guess
-function reference_point(r; Tb = 273.15, Vf = 0.6, design = refrigerant_design(r), sc = scroll_model(r))
+function reference_point(r; Tb = 273.15, Vf = 0.6, Tw_in = TW_IN, design = refrigerant_design(r), sc = scroll_model(r))
     ev = Evaporator(refrigerant = r, secondaryfluid = BRINE_PROPS, plateheatexchanger = PHX, hei = nothing,
                     hei_nominal = design.hei, Vs = Vf * DESIGN.Vs, Vref = design.Vref, ΔTsup = ΔTSUP,
                     secondary_htc = BRINE_HTC, refrigerant_pressure_drop = nothing)
@@ -32,7 +32,7 @@ function reference_point(r; Tb = 273.15, Vf = 0.6, design = refrigerant_design(r
     cond = Condenser(refrigerant = r, secondaryfluid = WATER, plateheatexchanger = CPHX, Vs = CONDENSER_DESIGN.Vs,
                      Qscale = CONDENSER_DESIGN.Q1, condensation = LongoJH(), secondary_htc = WATER_HTC)
     bhx = BoreholeHX(borehole = BOREHOLE, secondaryfluid = BRINE_PROPS, Vs = Vf * DESIGN.Vs, λground = λGROUND)
-    S = heatpump_cycle(evaporator = ev, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = TW_IN)
+    S = heatpump_cycle(evaporator = ev, compressor = comp, condenser = cond, borehole = bhx, Tb = Tb, Tw_in = Tw_in)
     s = cycle_solve(S, cycle_guess(S, Tb))
     s.ok || error("reference_point: no steady cycle")
     ph = physical(S, s.u)
