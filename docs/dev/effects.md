@@ -17,6 +17,9 @@ Size classes: **dominant** (≥ 5 %), **first order** (1–5 %), **second order*
 |---|---|---|---|---|
 | condenser water inlet temperature (heating curve) | dominant: COP1 +22…+25 % at Tb 8 °C (−8 K water), 0 on the design day | any COP level or season figure | heating curve (water inlet = return); the building only through this interface | 11b, 12b |
 | inverter vs on/off | dominant: SCOP +16…+25 % (steady state, no cycling losses) | seasons | speed in the scroll model; on/off as a run fraction | 11c, 12b, D4 |
+| cycling loss (on/off, minimum run 10 min) | first order on/off: SCOP −1.6 % (model Cd(CR), 0.97–0.99 COP ratio); inverter −0.4 %; EN 14825's default Cd 0.9 gives −21 % / −3.9 % | on/off machines, warm bins (low run fraction) | `season_scop(ops; Cd = CD_MODEL)`; the compressor shell's thermal mass is most of it | D2c-2b, D2c-4 |
+| crankcase heater during stops | depends on the control, not on physics: always on (30 W) −3.5 % inverter / −5.9 % on/off, −5.6 / −7.5 % if powered in summer; thermostat (shell 10 K above the low side's saturation at rest) 0 in a 20 °C enclosure, −0.5…−2.1 % at 10…5 °C | always-on control, cold enclosures, units powered all year | `StopLosses` in `season_scop`: off-hours × power; for a thermostat the shell's cooling (C, UA_amb) | stop-losses |
+| standby power (8 W assumed) | first order: SCOP −1.0 % inverter, −1.6 % on/off (season off-hours); −1.6 / −2.1 % all year | season and rated SCOP comparisons | a constant over the off-hours | stop-losses |
 | optimal vs fixed brine flow | second order: seasonal COP1 +0.6 % (continuous full load); at part load the optimum follows the speed (0.35–0.6 × design) | pump energy, the optimal-flow question itself | flow grid per bin, or daily optimum | 8b, 11c, 11e |
 
 ## Ground and borehole
@@ -84,5 +87,7 @@ Size classes: **dominant** (≥ 5 %), **first order** (1–5 %), **second order*
   scroll with its speed, and a fixed subcooling; pressure drops, valves with tuned settings, the
   charge balance and pump curves are each ≤ 1 %.
 - **Blends**: glide, mixture boiling and the closed cycle cannot be left out.
-- **Not yet quantified**: natural convection in water-filled holes, cycling losses (on/off),
+- **Seasons against rated SCOPs**: cycling (with a minimum run time), standby and the crankcase
+  heater's control together −1…−9 %; each a few lines of accounting over the off-hours, no dynamics.
+- **Not yet quantified**: natural convection in water-filled holes,
   transients (hunting), defrost (not relevant for brine), size dependence of the scroll losses.
