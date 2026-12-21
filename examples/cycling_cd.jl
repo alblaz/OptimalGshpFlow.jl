@@ -7,14 +7,24 @@ EN 14825's `COP_cyc/COP_ss = CR/(Cd CR + 1 − Cd)` ([`degradation_coefficient`]
 Usage (≈ 2 min setup, ≈ 30 s per point):
     include("examples/cycling_cd.jl")
     cd_table(; t_on = 600.0)          # per point: CR (by energy), Cd, COP_ratio, T_shell at the start
+Other operating points (2026-12-21): `cycling_machine(; Tb, Tw_in, Vf, speed, Kp = :schedule)`, e.g.
+the season's cycling bins in `CD_POINTS` (on/off at full speed, the inverter at its minimum speed):
+    p = CD_POINTS.inverter_mid
+    cd_table(cycling_machine(; p..., Kp = :schedule))
+The tables are in examples/part_load.jl (`CD_MODEL_ONOFF`, `CD_MODEL_INVERTER`).
 =#
 include(joinpath(@__DIR__, "dynamic_evaporator.jl"))
 
-# the closed cycle at the reference point at rest, with the shell (the charge from the components' rest)
-function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorShell())
-    ref = reference_point(r; Tb = 273.15, Vf = 0.6)
+# the closed cycle at an operating point (borehole Tb, water inlet Tw_in, brine flow Vf × design,
+# compressor speed), with the shell (the charge from the components' rest). Superheat PI gain
+# `Kp`: given, or `:schedule`, the gain schedule of examples/hunting_map.jl (Kp = 0.0025 × ṁ [g/s],
+# gain margin 2; ≈ 0.05 at the reference point): at minimum speed a fixed 0.05 would hunt
+function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorShell(), Tb = 273.15, Tw_in = TW_IN, Vf = 0.6,
+                         speed = 1.0, Kp = 0.05)
+    ref = reference_point(r; Tb = Tb, Vf = Vf, Tw_in = Tw_in, sc = with_speed(scroll_model(r), speed))
     n = physical(ref.S, ref.u).nodes
-    L = evaporator_loop(r, ref; valve = eev(r; SH_set = 3.5, Kp = 0.05), delay = SuctionLine())
+    kp = Kp === :schedule ? 0.0025 * 1e3 * ref.m : Kp
+    L = evaporator_loop(r, ref; valve = eev(r; SH_set = 3.5, Kp = kp), delay = SuctionLine(), speed = t -> speed)
     xe = steady_state(L, initial_state(L, ref)); le = loop_state(L, xe, 0.0)
     dc = DynamicCondenser(refrigerant = r, secondaryfluid = WATER, plateheatexchanger = CPHX, Vs = CONDENSER_DESIGN.Vs,
                           G_void = OptimalGshpFlow.channel_mass_flux(CPHX, n.m), secondary_htc = WATER_HTC)
@@ -25,7 +35,7 @@ function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorS
     xc = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, CL; h_out = hsub),
                                 [ref.pc, 0.15, 0.75, hsub, Tsat + 5, Tsat - 1, n.Tw_in + 1]), NEWTON_BT; abstol = 1e-10).u
     mk(valve, sh) = HeatPumpLoop(evaporator = L.evaporator, condenser = dc, compressor = ref.sc, valve = valve, delay = SuctionLine(),
-                                 Ts_in = t -> ref.Ts_in, Tw_in = t -> n.Tw_in, speed = t -> 1.0, shell = sh)
+                                 Ts_in = t -> ref.Ts_in, Tw_in = t -> n.Tw_in, speed = t -> speed, shell = sh)
     H0 = mk(L.valve, nothing)
     x0 = [xe; xc; hdis; xc[4]]
     M0 = OptimalGshpFlow._inventory(H0, x0)[1]
@@ -33,7 +43,8 @@ function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorS
     Hk = mk(L.valve, shell)
     xk = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, Hk; M = M0), [xs; 340.0]), NEWTON_BT; abstol = 1e-10).u
     lk = loop_state(Hk, xk, 0.0)
-    return (mk = mk, valve = L.valve, x = xk, Q = lk.Q_h, W = lk.W, y = lk.evaporator.y, shell = shell)
+    return (mk = mk, valve = L.valve, x = xk, Q = lk.Q_h, W = lk.W, y = lk.evaporator.y, shell = shell, T_shell = xk[end],
+            m = ref.m, Te = ref.Te, Kp = kp)
 end
 
 # the periodic cycle at the run fraction CR (on-time t_on, start opening 0.02 below the running one held 30 s)
@@ -49,3 +60,12 @@ end
 
 cd_table(m = cycling_machine(); t_on = 600.0, CRs = (0.05, 0.1, 0.2, 0.35, 0.5, 0.75)) =
     [(CR = CR, cycling_cd(m, CR, t_on)...) for CR in CRs]
+
+# operating points of the season's cycling bins (examples/part_load.jl, R290, Stockholm): the bin's
+# Tb, water inlet and optimal brine flow; on/off at full speed, the inverter at its minimum speed
+const CD_POINTS = (reference = (Tb = 273.15, Tw_in = 303.15, Vf = 0.6, speed = 1.0),
+                   onoff_cold = (Tb = 273.75, Tw_in = 299.75, Vf = 0.5, speed = 1.0),   # outdoor −6 °C
+                   onoff_mid = (Tb = 277.95, Tw_in = 297.15, Vf = 0.6, speed = 1.0),    # +3 °C
+                   onoff_warm = (Tb = 282.05, Tw_in = 294.55, Vf = 0.9, speed = 1.0),   # +12 °C
+                   inverter_mid = (Tb = 279.25, Tw_in = 296.25, Vf = 0.3, speed = 0.3), # +6 °C
+                   inverter_warm = (Tb = 282.05, Tw_in = 294.55, Vf = 0.4, speed = 0.3)) # +12 °C

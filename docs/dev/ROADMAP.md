@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-21 (feature/stop-losses).
+Last updated: 2026-12-21 (feature/cd-operating-points).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -111,7 +111,8 @@ unconstrained solvers can be used.
 | D2c-2b | `feature/onoff-cycles` | `simulate_onoff`, `PeriodicHold`, `degradation_coefficient`: model Cd 0.985–0.993 vs EN 14825's 0.9 | merged (#123) |
 | D2c-3 | `feature/scop-cd`, `docs/season-hang-correction` | `season_scop(ops; Cd)`: on/off SCOP −21 % at Cd 0.9, −3/−4 % at the model's Cd | merged (#124, #125) |
 | D2c-4 | `feature/cd-low-cr` | Cd at low run fractions with a minimum run time (`examples/cycling_cd.jl`, `CycleCd`): Cd → 1 at low CR; season on/off −1.6 % | merged (#126) |
-| D2c-5 | `feature/stop-losses` | stop-period losses in the season (EN 14825's P_CK, P_SB): `StopLosses` (crankcase heater always on / thermostat on the shell's cooling, standby 8 W), `season_scop(ops; stops)`, `report_stop_losses` | PR |
+| D2c-5 | `feature/stop-losses` | stop-period losses in the season (EN 14825's P_CK, P_SB): `StopLosses` (crankcase heater always on / thermostat on the shell's cooling, standby 8 W), `season_scop(ops; stops)`, `report_stop_losses` | merged (#128) |
+| D2c-6 | `feature/cd-operating-points` | Cd(CR) at the season's cycling bins (on/off full speed at −6 / +3 / +12 °C, inverter minimum speed at +6 / +12 °C): `cycling_machine(; Tb, Tw_in, Vf, speed, Kp = :schedule)`, `CycleCdMap`, `CD_MODEL_POINTS`; shell restart at minimum speed for `StopLosses` | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -125,8 +126,8 @@ two-phase liquid hold-up). Candidates, to confirm with the user:
 1. **Stop-period losses**: done (`feature/stop-losses`, results below): standby −1.0 / −1.6 %,
    heater 0 (thermostat, heated room) to −5.9 % (always on).
 2. **Oil**: refrigerant outgassing from the compressor oil at start-up.
-3. **Cd at other points**: the Cd(CR) table is from one point (Te −9 °C, Tc 37 °C) at full speed;
-   repeat at other bins and at the inverter's minimum speed.
+3. **Cd at other points**: done (`feature/cd-operating-points`, results below): cycling loss
+   −1.26 % on/off, −0.24 % inverter; the inverter's thermostat heater in a cold enclosure ×3.
 4. Library candidates from the hunting study: mean void following the mass flux (time-varying),
    a dryout-front state.
 Open from earlier plans: Documenter docs (item 4 of 2026-12-12), borehole sizing (step 10, with
@@ -3193,9 +3194,56 @@ Cd(CR) (SCOP 5.962 / 4.692):
   temperature: a slightly warmer start than D2c's cycles, second order; not coupled to Cd.
 - Limits: the 10 K margin is a rule of thumb, not R290 oil solubility; the inverter's stops take the
   full-speed cycle's shell excess (at minimum speed the shell runs cooler: its thermostat figures
-  slightly low); UA_amb and the 30 W rating are D2c's generic assumptions; summer = space heating only.
+  slightly low; corrected in `feature/cd-operating-points`: ×3, see there); UA_amb and the 30 W rating are D2c's generic assumptions; summer = space heating only.
 - Checks (session, examples not in the test suite): no stop terms gives the previous SCOP exactly
   (both modes, Cd 1 and model); heater power by hand at CR 0.05 / 0.2 / 0, always-on, the enclosure
   above the target; `@inferred` on `heater_power`, `stop_energy`, `season_scop` with concrete inputs.
   `part_load_season` returns its bins as `Vector{Any}` (pre-existing: `ops = []`), so sums over them
   infer `Any`; cheap here (report 0.4 s).
+
+### Cd at the season's operating points (2026-12-21, `feature/cd-operating-points`)
+
+The Cd(CR) table (D2c-4) came from one point (Tb 0 °C, water in 30 °C, Te −9.4 °C) at full speed and
+was applied to every bin and to the inverter at its minimum speed. Now the same periodic cycles
+(10-min run, `examples/cycling_cd.jl`) at the season's cycling bins: `cycling_machine(; Tb, Tw_in, Vf,
+speed, Kp)` (`reference_point` takes `Tw_in`), points `CD_POINTS` from `part_load_season` (the bin's
+Tb, water inlet, optimal brine flow). Superheat PI gain from the schedule of `feature/gain-schedule`
+(`Kp = :schedule`, 0.0025 × ṁ [g/s]: 0.016–0.055); at the reference point the scheduled 0.041 and
+the previous 0.05 give the same COP ratios (0.9720 / 0.9834 / 0.9932 at CR 0.05 / 0.35 / 0.75).
+
+| point | outdoor | Tb / water in | brine | speed | Te | COP | COP ratio CR 0.05 / 0.35 / 0.75 | shell running / restart at CR 0.05–0.75 |
+|---|---|---|---|---|---|---|---|---|
+| reference | – | 0 / 30 °C | 0.6 | 1.0 | −9.3 | 3.95 | 0.972 / 0.983 / 0.993 | 77 / 21–68 °C |
+| on/off cold | −6 °C | 0.6 / 26.6 | 0.5 | 1.0 | −9.4 | 4.30 | 0.975 / 0.985 / 0.994 | 73 / 21–65 |
+| on/off mid | +3 °C | 4.8 / 24.0 | 0.6 | 1.0 | −5.9 | 4.99 | 0.978 / 0.987 / 0.995 | 69 / 21–62 |
+| on/off warm | +12 °C | 8.9 / 21.4 | 0.9 | 1.0 | −0.8 | 6.02 | 0.981 / 0.989 / 0.995 | 66 / 21–59 |
+| inverter mid | +6 °C | 6.1 / 23.1 | 0.3 | 0.3 | 0.4 | 7.09 | 0.987 / 0.990 / 0.994 | 37 / 20–34 |
+| inverter warm | +12 °C | 8.9 / 21.4 | 0.4 | 0.3 | 3.2 | 8.08 | 0.988 / 0.991 / 0.994 | 37 / 20–34 |
+
+- The loss per cycle falls at warmer points (higher COP: the start-up deficit is a smaller share of
+  the cycle's heat; the shell runs cooler, 77 → 66 °C, so less of the stop's heat loss is re-paid)
+  and most at minimum speed: the shell runs at 37 °C (losses ∝ speed), the stop costs little.
+- Library-free tables in `examples/part_load.jl`: `CycleCdMap(TOut, tables)` (COP ratio interpolated
+  in the outdoor temperature, held beyond the ends), `CD_MODEL_ONOFF`, `CD_MODEL_INVERTER`,
+  `CD_MODEL_POINTS` (per mode); `season_scop` passes each bin's outdoor temperature.
+
+Season SCOP (Stockholm, R290):
+
+| mode | Cd = 1 | reference table (D2c-4) | per-point tables | 0.9 |
+|---|---|---|---|---|
+| inverter | 5.984 | 5.962 (−0.36 %) | 5.970 (−0.24 %) | 5.753 (−3.9 %) |
+| on/off | 4.769 | 4.692 (−1.61 %) | 4.709 (−1.26 %) | 3.749 (−21 %) |
+
+- The single reference point overstated the cycling loss by ≈ 30 % (on/off) and 50 % (inverter); the
+  conclusion (≈ 1 % against EN 14825's −21 % at 0.9) holds.
+- Shell at minimum speed (`SHELL_RESTART_EXCESS_MIN_SPEED`, `StopLosses(; restart_excess)`;
+  `report_stop_losses` uses it for the inverter): the shell starts each stop only 0.3–14 K above the
+  enclosure, so a thermostat heater switches on soon. Inverter, thermostat, 5 °C enclosure: 61.4 kWh
+  (was 18.2 with the full-speed shell), SCOP −3.8 % with standby (was −1.8 %), close to always-on
+  (−4.4 %); with summer −6.5 % (was −4.6 %). At 20 °C unchanged (0); on/off unchanged.
+- Limits: two inverter points (it cycles from ≈ +3 °C; held below +6 °C); 10-min minimum run only;
+  the bins' Vf from the season without cycling loss; generic shell (C, UA) as before.
+- Checks (session): the map equals each table at its temperature and holds beyond; `CycleCd`
+  unchanged by the refactor; one bin by hand; previous SCOP (4.692) and heater energy (55.7 kWh)
+  with the previous tables; `@inferred` on the map, `season_scop` with map and stops. Cost: ≈ 2 min
+  per point (setup 20 s, 6 run fractions × 18 s).
