@@ -114,4 +114,39 @@
     c1 = cyc[1]
     @test OrdinaryDiffEqRosenbrock.SciMLBase.successful_retcode(c1.retcode) && isapprox(c1.M_e + c1.M_c, M0; rtol = 1e-12)
     @test 0.95 * 120 * ls.Q_h < c1.Q < 120 * ls.Q_h && 0.95 * 120 * ls.W < c1.W < 1.05 * 120 * ls.W
+
+    # refrigerant dissolved in the oil (D2c-8), the oil a thermal node: running, the oil between the suction
+    # gas and the shell at its solubility (the charge with it: a fixed point on the dissolved mass); mass
+    # conserved with M_d along dx/dt; a supersaturated oil desorbs into the suction and cools
+    osump = OilSump()
+    HPo = HeatPumpLoop(evaporator = de, condenser = dc, compressor = sc, valve = eev, Ts_in = t -> Ts0, Tw_in = t -> Tw0, speed = t -> 1.0,
+                       shell = CompressorShell(C = 25 * 480), oil = osump)
+    @test dynamic_state_names(HPo)[(end - 2):end] == (:T_k, :T_o, :M_d)
+    To0 = (osump.UA_ko * xk[17] + osump.UA_os * lk.evaporator.Tout) / (osump.UA_ko + osump.UA_os)   # the oil's balance at the shell's point
+    xo = [xk; To0; oil_equilibrium(osump, r, xk[1], To0)]
+    Mo = M0
+    for _ in 1:3
+        Mo = M0 + xo[19]
+        xo, _ = newton_solve((du, x) -> steady_residual!(du, x, HPo; M = Mo), xo; tol = 1e-10)
+    end
+    lo = loop_state(HPo, xo, 0.0)
+    wo = xo[19] / (xo[19] + OptimalGshpFlow.oil_mass(osump.oil))
+    @test lo.evaporator.Tout < xo[18] < xo[17] && 0.05 < wo < 0.15 && abs(lo.m_des) < 1e-10
+    @test isapprox(lo.W_loss, lo.Q_su + lo.Q_amb; rtol = 1e-8) && lo.Q_os > 0
+    @test isapprox(OG._inventory(HPo, xo)[1], Mo; rtol = 1e-9) && isapprox(Mo - xo[19], M0; rtol = 1e-2)
+    xs = copy(xo); xs[19] = 2xo[19]
+    do19 = zeros(19); dynamics!(do19, xs, HPo, 0.0)
+    ld = loop_state(HPo, xs, 0.0)
+    @test ld.m_des > 0 && do19[19] == -ld.m_des && do19[18] < 0
+    @test abs(dderivative(τ -> OG._inventory(HPo, xs .+ τ .* do19)[1], 0.0)) < 1e-10
+    # a stop: the shell cools to the air; the oil, no longer cooled by the gas, warms toward it and its
+    # content changes slowly (quiescent); after a long stop all at the air temperature, the oil at its
+    # solubility there; the rest state's default
+    xor, _ = rest_state(HPo, Me, Mc; y_start = ys, T_shell = 293.15)
+    Meq = oil_equilibrium(osump, r, xor[1], 293.15)
+    @test xor[18] == 293.15 && xor[19] ≈ Meq && Meq > xo[19]
+    M1, Tk1, To1 = oil_after_stop(HPo, xo[19], xo[17], xo[18], xor[1], 600.0)
+    @test Tk1 < xo[17] && xo[18] < To1 < Tk1 && abs(M1 - xo[19]) < 1e-3
+    Ml, Tkl, Tol = oil_after_stop(HPo, xo[19], xo[17], xo[18], xor[1], 1e6)   # > 7 time constants m_oil/G_rest
+    @test isapprox(Tkl, 293.15; atol = 1e-4) && isapprox(Tol, 293.15; atol = 1e-4) && isapprox(Ml, Meq; rtol = 1e-2)
 end
