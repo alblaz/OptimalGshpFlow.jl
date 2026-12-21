@@ -13,8 +13,9 @@ Stockholm heating season, with the optimal brine flow at each operating point.
   (run fraction), above the maximum an electric backup heater (COP 1) covers the rest.
 - On/off: nominal speed, run fraction = demand / Q1; backup heater above full capacity.
 - Brine flow: the best of `PART_FLOWS` for each bin and mode (energy per delivered heat). Pumps run
-  with the compressor. No standby or crankcase heater (steady state). Cycling losses: `season_scop(ops;
-  Cd)` (EN 14825's degradation coefficient in the bins where the machine cycles; none by default).
+  with the compressor. Cycling losses: `season_scop(ops; Cd)` (EN 14825's degradation coefficient in
+  the bins where the machine cycles; none by default); crankcase heater and standby while the
+  compressor is off: `season_scop(ops; stops = StopLosses(…))`, `report_stop_losses(pl)`.
 SCOP = heat demand / (compressor + pumps + backup) over the season; pumps: brine (borehole and
 evaporator) and the condenser water side (`cycle_point`).
 
@@ -22,6 +23,7 @@ Usage:
     include("examples/part_load.jl")
     r290 = ClapeyronRefrigerant("R290")
     pl = part_load_season(r290); report_part_load(pl)
+    report_stop_losses(pl)              # crankcase heater and standby, with the model's Cd
 =#
 include(joinpath(@__DIR__, "effects.jl"))
 
@@ -198,8 +200,109 @@ end
 const CD_MODEL = CycleCd([0.0483, 0.0969, 0.1948, 0.3432, 0.4929, 0.7443, 1.0], [0.972, 0.9739, 0.978, 0.9833, 0.9877, 0.9932, 1.0])
 const CD_MODEL_5MIN = CycleCd([0.0482, 0.0966, 0.1943, 0.3424, 0.4919, 0.7426, 1.0], [0.9684, 0.9707, 0.9752, 0.981, 0.9855, 0.9909, 1.0])
 
+#= Stop-period losses (user, 2026-12-21): EN 14825 counts, besides the cycling loss, the power drawn
+while the compressor is off: crankcase heater (P_CK), standby (P_SB), thermostat-off and off modes.
+Here a crankcase heater and a standby power, per hour the compressor is off.
+
+Crankcase heater: R290 dissolves in the compressor oil; at rest refrigerant collects where the low
+side is coldest, and in the oil if the shell is not warm enough (foaming, dilution at the start).
+Rule of thumb (manufacturers): the shell ΔT ≈ 10 K above the low side's saturation temperature at
+rest. Controls:
+- `:always`: on whenever the compressor is off (simple, common), `P_heater` for the whole stop;
+- `:thermostat`: off while the shell (`CompressorShell`: C, UA_amb) cools from its temperature at
+  the stop to the target `Tsat + ΔT`, then the power holding it there, UA_amb (Tsat + ΔT − T_enc),
+  capped at `P_heater`; zero when the enclosure is warmer than the target;
+- `:none`.
+The low side's saturation temperature at rest: the evaporator at the bin's borehole temperature Tb
+(sides isolated at the stop, ROADMAP D2c-1; sensitivity in the ROADMAP: near the enclosure
+temperature the thermostat heater costs ≤ 1.1 % SCOP at 20 °C). Cycling stops last
+t_on (1 − CR)/CR (minimum run time t_on, as `CD_MODEL`); the shell's excess over the enclosure at the
+start of a stop from the periodic cycles of `examples/cycling_cd.jl` (10-min run, full speed, 20 °C
+enclosure: restart temperatures 21…68 °C at CR 0.05…0.75, back-extrapolated over the stop), taken
+as the same excess at other enclosure temperatures (the shell's balance is linear in T_k − T_amb up
+to the suction-gas term). Bins without demand: off the whole hour. `summer = true`: the hours of
+the year outside the season bins with the unit powered and off (no hot water in the model), the low
+side at `Tsat_summer`.
+=#
+const SHELL_CYCLE_CR = [0.05, 0.1, 0.2, 0.35, 0.5, 0.75]
+const SHELL_RESTART_EXCESS = [1.0, 5.0, 15.0, 26.0, 36.0, 48.0]   # T_k at restart − 20 °C [K], cycling_cd 10 min
+const HOURS_YEAR = 8760.0
+
 """
-    season_scop(ops; Cd = 1.0)
+    StopLosses(; heater = :thermostat, P_heater = 30.0, ΔT_heater = 10.0, T_enclosure = 293.15,
+               P_standby = 8.0, summer = false, Tsat_summer = 282.15, shell = CompressorShell(), t_on = 600.0)
+
+Power drawn while the compressor is off, for [`season_scop`](@ref): crankcase heater (`heater`
+`:thermostat`, `:always` or `:none`, rated `P_heater` [W], target `ΔT_heater` [K] above the low side's
+saturation at rest), standby `P_standby` [W] (assumption: no data), enclosure temperature
+`T_enclosure` [K], shell `shell` ([`CompressorShell`](@ref): C, UA_amb), minimum run time `t_on` [s].
+"""
+struct StopLosses{T <: Real, S <: CompressorShell}
+    heater::Symbol
+    P_heater::T
+    ΔT_heater::T
+    T_enclosure::T
+    P_standby::T
+    summer::Bool
+    Tsat_summer::T
+    shell::S
+    t_on::T
+end
+function StopLosses(; heater = :thermostat, P_heater = 30.0, ΔT_heater = 10.0, T_enclosure = 293.15, P_standby = 8.0,
+                    summer = false, Tsat_summer = 282.15, shell = CompressorShell(), t_on = 600.0)
+    heater in (:thermostat, :always, :none) || throw(ArgumentError("StopLosses: heater :thermostat, :always or :none"))
+    T = promote_type(typeof.(float.((P_heater, ΔT_heater, T_enclosure, P_standby, Tsat_summer, t_on)))...)
+    return StopLosses{T, typeof(shell)}(heater, P_heater, ΔT_heater, T_enclosure, P_standby, summer, Tsat_summer, shell, t_on)
+end
+
+# the shell's excess over the enclosure at the start of a stop of a cycle at run fraction CR
+function _shell_excess_at_stop(s::StopLosses, CR)
+    τ = s.shell.C / s.shell.UA_amb
+    X = [SHELL_RESTART_EXCESS[i] * exp(s.t_on * (1 - c) / c / τ) for (i, c) in enumerate(SHELL_CYCLE_CR)]
+    CR <= SHELL_CYCLE_CR[1] && return X[1]
+    CR >= SHELL_CYCLE_CR[end] && return X[end]
+    k = searchsortedlast(SHELL_CYCLE_CR, CR)
+    return X[k] + (CR - SHELL_CYCLE_CR[k]) * (X[k + 1] - X[k]) / (SHELL_CYCLE_CR[k + 1] - SHELL_CYCLE_CR[k])
+end
+
+"""
+    heater_power(s::StopLosses, CR, Tsat) -> W
+
+Mean crankcase-heater power over an hour at run fraction `CR` [W], the low side saturated at `Tsat`
+[K] at rest (see `StopLosses`).
+"""
+function heater_power(s::StopLosses, CR, Tsat)
+    (CR >= 1 || s.heater === :none) && return zero(s.P_heater)
+    s.heater === :always && return s.P_heater * (1 - CR)
+    Xt = Tsat + s.ΔT_heater - s.T_enclosure                       # target above the enclosure
+    Xt <= 0 && return zero(s.P_heater)
+    P = min(s.P_heater, s.shell.UA_amb * Xt)
+    CR <= 0 && return P                                            # off the whole hour, shell cold
+    t_off = s.t_on * (1 - CR) / CR
+    X0 = _shell_excess_at_stop(s, CR)
+    t_cool = X0 > Xt ? s.shell.C / s.shell.UA_amb * log(X0 / Xt) : zero(X0)
+    return P * max(zero(t_off), t_off - t_cool) / (s.t_on + t_off)
+end
+
+"""
+    stop_energy(ops, s::StopLosses) -> (heater, standby, off_hours)
+
+Energy drawn while the compressor is off over one mode's season [Wh], with the summer hours when
+`s.summer`.
+"""
+function stop_energy(ops, s::StopLosses)
+    heater = sum(heater_power(s, o.run, o.Tb) * o.hours for o in ops)
+    off = sum((1 - o.run) * o.hours for o in ops)
+    if s.summer
+        h = HOURS_YEAR - sum(o.hours for o in ops)
+        heater += heater_power(s, 0.0, s.Tsat_summer) * h
+        off += h
+    end
+    return (heater = heater, standby = s.P_standby * off, off_hours = off)
+end
+
+"""
+    season_scop(ops; Cd = 1.0, stops = nothing)
 
 SCOP of one mode's bins (`part_load_season(…).modes`) with EN 14825's degradation coefficient `Cd`
 in the bins where the machine cycles (run fraction CR < 1): COP_cyc = COP CR/(Cd CR + 1 − Cd), the
@@ -207,14 +310,46 @@ compressor's mean power W (Cd CR + 1 − Cd) instead of W CR (the pumps' unchang
 of each bin as found without the loss). `Cd = 1`: no cycling loss; the standard's default 0.9; the
 dynamic model's 0.985–0.993 at the reference point (`simulate_onoff`, ROADMAP D2c-2b). `Cd` may be a
 function of the run fraction CR (e.g. `CD_MODEL`, a [`CycleCd`](@ref): the model's with a minimum run time).
+`stops`: a [`StopLosses`](@ref) adds the crankcase heater and standby while the compressor is off
+(`nothing`: none).
 """
-function season_scop(ops; Cd = 1.0)
+function season_scop(ops; Cd = 1.0, stops = nothing)
     Q = sum(o.Q * o.hours for o in ops)
     E = sum((o.run > 0 ? o.E - o.Eh + o.Eh / o.run * (_cd(Cd, o.run) * o.run + 1 - _cd(Cd, o.run)) : o.E) * o.hours for o in ops)
+    if stops !== nothing
+        e = stop_energy(ops, stops)
+        E += e.heater + e.standby
+    end
     return Q / E
 end
 _cd(Cd::Real, CR) = Cd
 _cd(Cd, CR) = CR >= 1 ? one(CR) : Cd(CR)
+
+"""
+    report_stop_losses(pl; Cd = CD_MODEL)
+
+SCOP of each mode without and with the stop-period losses (thermostat and always-on heater, 20 and
+5 °C enclosure, 8 W standby), with the cycling loss `Cd`.
+"""
+function report_stop_losses(pl; Cd = CD_MODEL)
+    cases = (("standby only", StopLosses(heater = :none)),
+             ("thermostat, 20 °C", StopLosses()),
+             ("thermostat, 5 °C", StopLosses(T_enclosure = 278.15)),
+             ("always on, 20 °C", StopLosses(heater = :always)),
+             ("thermostat, 5 °C, summer", StopLosses(T_enclosure = 278.15, summer = true)),
+             ("always on, summer", StopLosses(heater = :always, summer = true)))
+    for (mode, ops) in pl.modes
+        s0 = season_scop(ops; Cd)
+        @printf("%-9s SCOP %.3f (Cd: %s), compressor off %.0f h of %.0f\n", mode, s0, Cd isa Real ? string(Cd) : "model",
+                sum((1 - o.run) * o.hours for o in ops), sum(o.hours for o in ops))
+        for (label, s) in cases
+            e = stop_energy(ops, s)
+            sc = season_scop(ops; Cd, stops = s)
+            @printf("  %-26s heater %6.1f kWh  standby %5.1f kWh  SCOP %.3f (%+.1f %%)\n", label, e.heater / 1e3, e.standby / 1e3,
+                    sc, 100 * (sc / s0 - 1))
+        end
+    end
+end
 
 function report_part_load(pl)
     @printf("%s: design heat output %.0f W (nominal speed, −18 °C)\n", pl.name, pl.Qd)

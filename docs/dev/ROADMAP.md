@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-21 (docs/roadmap-refresh: status through #126).
+Last updated: 2026-12-21 (feature/stop-losses).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -111,6 +111,7 @@ unconstrained solvers can be used.
 | D2c-2b | `feature/onoff-cycles` | `simulate_onoff`, `PeriodicHold`, `degradation_coefficient`: model Cd 0.985–0.993 vs EN 14825's 0.9 | merged (#123) |
 | D2c-3 | `feature/scop-cd`, `docs/season-hang-correction` | `season_scop(ops; Cd)`: on/off SCOP −21 % at Cd 0.9, −3/−4 % at the model's Cd | merged (#124, #125) |
 | D2c-4 | `feature/cd-low-cr` | Cd at low run fractions with a minimum run time (`examples/cycling_cd.jl`, `CycleCd`): Cd → 1 at low CR; season on/off −1.6 % | merged (#126) |
+| D2c-5 | `feature/stop-losses` | stop-period losses in the season (EN 14825's P_CK, P_SB): `StopLosses` (crankcase heater always on / thermostat on the shell's cooling, standby 8 W), `season_scop(ops; stops)`, `report_stop_losses` | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -121,8 +122,8 @@ B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the r
 Status: steady-state model complete for the study's scope; dynamic model through the closed cycle
 with on/off cycling (D2c, #118–#126); hunting study closed (#107–#117: key uncertainty the
 two-phase liquid hold-up). Candidates, to confirm with the user:
-1. **Stop-period losses**: crankcase heater during the stops (a 30 W heater over the long stops of
-   the warm bins likely exceeds the cycling loss itself) and standby power, in `season_scop`.
+1. **Stop-period losses**: done (`feature/stop-losses`, results below): standby −1.0 / −1.6 %,
+   heater 0 (thermostat, heated room) to −5.9 % (always on).
 2. **Oil**: refrigerant outgassing from the compressor oil at start-up.
 3. **Cd at other points**: the Cd(CR) table is from one point (Te −9 °C, Tc 37 °C) at full speed;
    repeat at other bins and at the inverter's minimum speed.
@@ -3156,3 +3157,45 @@ Season SCOP (Stockholm, R290):
   bin and to the inverter at its minimum speed (lower flow, the shell's suction cooling smaller);
   standby and crankcase heater not counted (a 30 W heater over the long stops of the warm bins would
   add more than the cycling loss itself: candidate 2).
+
+### Stop-period losses: crankcase heater and standby (2026-12-21, `feature/stop-losses`)
+
+EN 14825's SCOP counts the power drawn while the compressor is off (crankcase heater P_CK, standby
+P_SB, thermostat-off, off mode); the seasons so far did not. Estimate first (user's rule), then
+`StopLosses` in `examples/part_load.jl` (no library change):
+- Heater controls: `:always` (on for the whole stop), `:thermostat` (keeps the shell ΔT = 10 K above
+  the low side's saturation at rest, a manufacturers' rule of thumb; off while the shell cools to it,
+  then UA_amb (Tsat + ΔT − T_enc) ≤ P), `:none`. The low side at rest saturated at the bin's Tb (sides
+  isolated, D2c-1). The shell (`CompressorShell`: C 13.8 kJ/K, UA_amb 3 W/K, τ 77 min) starts each stop
+  at the excess over the enclosure of the periodic cycles (cycling_cd, 10-min run: 12–50 K at CR
+  0.05–0.75), the same excess at other enclosure temperatures.
+- Standby 8 W (user, 2026-12-21: assumption, no data) over the off-hours.
+- `season_scop(ops; Cd, stops = StopLosses(…))`, `stop_energy`, `heater_power`, `report_stop_losses(pl)`.
+
+Season (Stockholm, R290, 7196 h; compressor off 2470 h inverter, 5328 h on/off), with the model's
+Cd(CR) (SCOP 5.962 / 4.692):
+
+| case | inverter heater / standby kWh | SCOP | on/off heater / standby kWh | SCOP |
+|---|---|---|---|---|
+| standby only | 0 / 19.8 | 5.905 (−1.0 %) | 0 / 42.6 | 4.616 (−1.6 %) |
+| thermostat, enclosure 20 °C | 0 / 19.8 | 5.905 (−1.0 %) | 0 / 42.6 | 4.616 (−1.6 %) |
+| thermostat, 5 °C | 18.2 / 19.8 | 5.853 (−1.8 %) | 55.7 / 42.6 | 4.521 (−3.7 %) |
+| always on, 20 °C | 74.1 / 19.8 | 5.700 (−4.4 %) | 159.8 / 42.6 | 4.352 (−7.3 %) |
+| thermostat, 5 °C, summer powered | 65.1 / 32.3 | 5.691 (−4.6 %) | 102.6 / 55.1 | 4.423 (−5.7 %) |
+| always on, summer powered | 121.0 / 32.3 | 5.545 (−7.0 %) | 206.7 / 55.1 | 4.261 (−9.2 %) |
+
+- The heater's cost is set by its control: always on, 2–4 × the cycling loss; with a thermostat it is
+  never needed in a heated room (the shell stays above Tb + 10 K ≤ 19 °C at 20 °C). Sensitivity to the
+  low side's temperature at rest (enclosure 20 °C, thermostat): Tb + 5 K −0.1 / −0.3 %, enclosure − 2 K
+  −0.4 / −1.1 % (inverter / on/off).
+- Standby alone (8 W) is about the cycling loss (on/off) or larger (inverter): rated SCOPs include it.
+- With the heater in a cold enclosure the shell restarts at ≈ Tsat + 10 K instead of the enclosure's
+  temperature: a slightly warmer start than D2c's cycles, second order; not coupled to Cd.
+- Limits: the 10 K margin is a rule of thumb, not R290 oil solubility; the inverter's stops take the
+  full-speed cycle's shell excess (at minimum speed the shell runs cooler: its thermostat figures
+  slightly low); UA_amb and the 30 W rating are D2c's generic assumptions; summer = space heating only.
+- Checks (session, examples not in the test suite): no stop terms gives the previous SCOP exactly
+  (both modes, Cd 1 and model); heater power by hand at CR 0.05 / 0.2 / 0, always-on, the enclosure
+  above the target; `@inferred` on `heater_power`, `stop_energy`, `season_scop` with concrete inputs.
+  `part_load_season` returns its bins as `Vector{Any}` (pre-existing: `ops = []`), so sums over them
+  infer `Any`; cheap here (report 0.4 s).
