@@ -105,11 +105,14 @@ end
     oil_cd_table(m; CRs = (0.2, 0.5), t_on = 600.0, variants)
 
 Cd at the run fractions `CRs` without the oil and with oil sumps (`variants`: name => OilSump; the
-thermal conductances scaled at a fixed ratio, i.e. the same running oil temperature, other time constants).
+thermal conductances scaled at a fixed ratio, i.e. the same running oil temperature, other time constants;
+"near shell": the running oil ≈ 80 % of the way from the suction gas to the shell, as measured in hermetic
+reciprocating compressors, the other end of the bracket).
 """
 function oil_cd_table(m; CRs = (0.2, 0.5), t_on = 600.0,
                       variants = ("default" => OilSump(), "k_run/3" => OilSump(k_run = 0.8 / 3), "UA/3" => OilSump(UA_ko = 4 / 3, UA_os = 10 / 3),
-                                  "UA×3" => OilSump(UA_ko = 12.0, UA_os = 30.0), "G_rest×30" => OilSump(G_rest = 3e-4)))
+                                  "UA×3" => OilSump(UA_ko = 12.0, UA_os = 30.0), "G_rest×30" => OilSump(G_rest = 3e-4),
+                                  "near shell" => OilSump(UA_ko = 12.0, UA_os = 3.0)))
     rows = NamedTuple[]
     for CR in CRs
         c = cycling_cd(m, CR, t_on)

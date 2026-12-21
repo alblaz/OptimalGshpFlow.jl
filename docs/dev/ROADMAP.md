@@ -3317,6 +3317,18 @@ couples the sump's temperature, solubility and start-up: this one is a two-node 
 - Cd (t_on 600 s, periodic): CR 0.2 0.995 → 0.975 (COP ratio 0.978 → 0.896); variants k_run/3 0.975,
   UA/3 0.981, UA×3 0.985, G_rest×30 0.979. CR 0.5 0.988 → 0.992 (no loss). At low CR the long stops
   cool the shell, the oil runs colder and holds more: the circuit undercharged through the run.
+- The oil's running temperature, bracketed (2026-12-21, `docs/oil-sump-bracket`): measured sumps of
+  hermetic reciprocating compressors sit at the shell's temperature, not near the suction gas —
+  Sanvezzo Jr & Deschamps 2012: sump 65.1 / 69.4 / 87.1 °C against outer shell 63.8 / 68.2 / 84.8 °C,
+  suction chamber gas 46.6–57 °C; Pizarro 2009 (quoted there): sump ≈ 80 % of the stator temperature;
+  Posch et al. 2016: sump 54.7 °C between the shell's inner (51.6) and outer surfaces. There the suction
+  gas goes nearly straight to the cylinder; in low-side scrolls it sweeps the shell and motor, so a
+  cooler sump is plausible but not measured in the sources at hand. Variant "near shell" (UA_ko 12,
+  UA_os 3 W/K, ≈ 80 % of the way): running T_k 63.6, T_o 56.6 °C, 33 g dissolved (3.4 wt %); Cd CR 0.2
+  0.963 (COP ratio 0.839), CR 0.5 0.985. Bracket at CR 0.2: Cd 0.963–0.975 (default at the favourable
+  end), against 0.995 without the oil. Aardoom et al. 2021 (hybrid thermal model, oil as in Sanvezzo
+  Jr & Deschamps) and Leclercq's thesis (oil through the scroll's compression chamber, OCR) bring no
+  sump data. To narrow it: a sump temperature measured on a heat-pump scroll.
 - Reading: the oil's effect works through the charge (≈ 0.3 % of heat per gram short, this circuit:
   210 g in evaporator and condenser, 2 K subcooling, no receiver: critically charged); the desorption
   rates hardly matter, the oil's temperature does. With a charge margin the effect shrinks: to be
