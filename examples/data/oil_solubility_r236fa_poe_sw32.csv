@@ -1,0 +1,43 @@
+# R236fa / Icematic SW32 (polyol ester, molar mass 547 g/mol): equilibrium pressure at the refrigerant mass
+# fraction w in the liquid (w = 1: the pure refrigerant's vapour pressure as measured).
+# Source: Tesser R., Musso E., Di Serio M., Basile G., Santacesaria E. (1999), Description of the vapor-liquid
+#   equilibrium in binary refrigerant/lubricating oil systems by means of an extended Flory-Huggins model,
+#   J. Fluorine Chem. 99, 29-36, doi:10.1016/S0022-1139(99)00119-0, Table 6 (p. 33); oil molar mass Table 2.
+# Factual values transcribed by hand (2026-12-21); the article itself is not redistributed.
+w,T_K,p_bar
+0.1388,283.15,0.526
+0.2505,283.15,0.848
+0.3756,283.15,1.116
+0.5488,283.15,1.392
+0.7895,283.15,1.51
+1.0000,283.15,1.596
+0.1352,293.15,0.766
+0.2460,293.15,1.233
+0.3713,293.15,1.606
+0.5439,293.15,2.005
+0.7869,293.15,2.168
+1.0000,293.15,2.294
+0.1307,303.15,1.049
+0.2401,303.15,1.701
+0.3660,303.15,2.239
+0.5391,303.15,2.776
+0.7869,303.15,3.029
+1.0000,303.15,3.206
+0.1253,313.15,1.397
+0.2336,313.15,2.274
+0.3587,313.15,3.034
+0.5327,313.15,3.751
+0.7843,313.15,4.124
+1.0000,313.15,4.37
+0.1190,323.15,1.803
+0.2251,323.15,2.957
+0.3505,323.15,3.997
+0.5249,323.15,4.959
+0.7818,323.15,5.49
+1.0000,323.15,5.832
+0.1129,333.15,2.239
+0.2155,333.15,3.74
+0.3414,333.15,5.127
+0.5142,333.15,6.407
+0.7767,333.15,7.169
+1.0000,333.15,7.636

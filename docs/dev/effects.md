@@ -75,7 +75,7 @@ Size classes: **dominant** (≥ 5 %), **first order** (1–5 %), **second order*
 |---|---|---|---|---|
 | void-fraction model | on the charge: dominant (271–399 g design charge; Rouhani–Axelsson 1.4–2.1 × homogeneous as post-processing); on COP at fixed subcooling: none (post-processing) | charge estimates, charge as an input at part load | homogeneous in the condenser down-flow is within the direction-aware group | 7, 7d |
 | charge as an input vs fixed 3 K | at the optimum (full speed) ± 0.2 %; season with any direction-aware void model −1.0…+0.8 % (inverter), +0.7…+0.9 % (on/off) against saturated liquid; −6.9 % only with an upward drift in the down-flow condenser (wrong physics) | inverter units without a receiver; charge curve (−1…−3 % at 0.9 ×, −20 % at 0.7 ×) | fixed subcooling (≈ 3 K) for COP studies; the charge balance for charge questions | 7b, 7d |
-| oil (dissolved refrigerant) | 28 % of the charge; 5 / 15 wt % → −15 / +16 % of the charge | charge limits (IEC m1 = 152 g) | constant fraction | 7 |
+| oil (dissolved refrigerant) | 28 % of the charge; 5 / 15 wt % → −15 / +16 % of the charge; running 75–185 g with the suction state and sump temperature (NRTL, R290/POE); at rest more than the charge | charge limits (IEC m1 = 152 g), start-up | constant fraction (default) or solubility at the suction state | 7, D2c-7 |
 
 ## Reading for a simplified model
 
