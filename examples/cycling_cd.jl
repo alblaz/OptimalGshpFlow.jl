@@ -20,7 +20,7 @@ include(joinpath(@__DIR__, "dynamic_evaporator.jl"))
 # `Kp`: given, or `:schedule`, the gain schedule of examples/hunting_map.jl (Kp = 0.0025 × ṁ [g/s],
 # gain margin 2; ≈ 0.05 at the reference point): at minimum speed a fixed 0.05 would hunt
 function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorShell(), Tb = 273.15, Tw_in = TW_IN, Vf = 0.6,
-                         speed = 1.0, Kp = 0.05)
+                         speed = 1.0, Kp = 0.05, charge_margin = 0.0)
     ref = reference_point(r; Tb = Tb, Vf = Vf, Tw_in = Tw_in, sc = with_speed(scroll_model(r), speed))
     n = physical(ref.S, ref.u).nodes
     kp = Kp === :schedule ? 0.0025 * 1e3 * ref.m : Kp
@@ -40,11 +40,16 @@ function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorS
     x0 = [xe; xc; hdis; xc[4]]
     M0 = OptimalGshpFlow._inventory(H0, x0)[1]
     xs = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, H0; M = M0), x0), NEWTON_BT; abstol = 1e-10).u
+    M = (1 + charge_margin) * M0                            # the charge above the design point's (2 K subcooling)
+    nc = ceil(Int, abs(charge_margin) / 0.025)
+    for f in (1:nc) ./ nc                                   # continuation in the charge
+        xs = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, H0; M = M0 + f * (M - M0)), xs), NEWTON_BT; abstol = 1e-10).u
+    end
     Hk = mk(L.valve, shell)
-    xk = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, Hk; M = M0), [xs; 340.0]), NEWTON_BT; abstol = 1e-10).u
+    xk = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, Hk; M = M), [xs; 340.0]), NEWTON_BT; abstol = 1e-10).u
     lk = loop_state(Hk, xk, 0.0)
     return (mk = mk, valve = L.valve, x = xk, Q = lk.Q_h, W = lk.W, y = lk.evaporator.y, shell = shell, T_shell = xk[end],
-            m = ref.m, Te = ref.Te, Kp = kp, M = M0)
+            m = ref.m, Te = ref.Te, Kp = kp, M = M, Tc = lk.Tc, subcooling = lk.condenser.Tb - lk.condenser.T_out)
 end
 
 # the periodic cycle at the run fraction CR (on-time t_on, start opening 0.02 below the running one held 30 s)

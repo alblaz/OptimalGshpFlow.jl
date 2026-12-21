@@ -127,3 +127,38 @@ function oil_cd_table(m; CRs = (0.2, 0.5), t_on = 600.0,
     end
     return rows
 end
+
+"""
+    oil_margin_table(; margins = (0.0, 0.05, 0.1), CRs = (0.2,), t_on = 600.0, variants)
+
+The oil's effect on Cd against the circuit's charge: the study machine charged `margins` above its design
+charge (2 K subcooling; no receiver, so the extra charge subcools the condenser), Cd without the oil and
+with the oil sumps of `variants` (both ends of the bracket of the running oil temperature).
+"""
+function oil_margin_table(; margins = (0.0, 0.05, 0.1), CRs = (0.2,), t_on = 600.0,
+                          variants = ("default" => OilSump(), "near shell" => OilSump(UA_ko = 12.0, UA_os = 3.0)))
+    out = []
+    for mg in margins
+        m = cycling_machine(; charge_margin = mg)
+        @printf("margin %3.0f %%: charge %.0f g, subcooling %.1f K, Tc %.2f °C, Q %.0f W, COP %.3f\n",
+                100mg, 1e3m.M, m.subcooling, m.Tc - 273.15, m.Q, m.Q / m.W); flush(stdout)
+        for CR in CRs
+            c0 = cycling_cd(m, CR, t_on)
+            @printf("  CR %.2f  no oil      Cd %.3f  COP ratio %.4f  (%s)\n", CR, c0.Cd, c0.COP_ratio, c0.retcode); flush(stdout)
+            push!(out, (margin = mg, CR = CR, variant = "no oil", c0...))
+            for (name, oil) in variants
+                mo = with_oil(m; oil = oil)
+                c = cycling_cd(mo, CR, t_on; oil = oil)
+                @printf("  CR %.2f  %-10s  Cd %.3f  COP ratio %.4f  (%s), running: %.0f g dissolved, subcooling with the oil %.1f K\n",
+                        CR, name, c.Cd, c.COP_ratio, c.retcode, 1e3mo.M_d, _subcooling(mo)); flush(stdout)
+                push!(out, (margin = mg, CR = CR, variant = name, c...))
+            end
+        end
+    end
+    return out
+end
+function _subcooling(mo)
+    zc = loop_state(mo.mk(mo.valve, mo.shell, mo.oil), mo.x, 0.0).condenser
+    return zc.Tb - zc.T_out
+end
+
