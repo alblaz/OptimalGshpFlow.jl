@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-13 (feature/zone-switching-dynamics).
+Last updated: 2026-12-21 (docs/roadmap-refresh: status through #126).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -30,7 +30,7 @@ unconstrained solvers can be used.
 | B7 | `fix/pressure-drop-transition` | pipe friction factor jumped ×1.65 at Re = 2300 (pump power 344 → 216 W in the study); smooth blend 2300–4000, `SharpTransition()` keeps the original | merged (#36) |
 | B8 | `fix/inferable-component-system` | `ComponentSystem` type not inferred → callers inferred NonlinearSolve/Clapeyron on abstract types; unknowns now a plain `Vector{Float64}` (no ComponentArrays); first call of the Clapeyron study 366 → 52 s | merged (#40) |
 | T1 | `test/efficiency` | test suite 386 → 200 s (fresh session): shared ForwardDiff tag and Newton helper in `test/helpers.jl`, one spline `Refrigerant("R290")`, boxed test variables | merged (#41) |
-| T2 | `test/condenser-newton` | CI runtest +60 s on Julia min after 9b/9c (331 → 390 s): condensation testset ≈ 55 s (first compile of the R454C mixture transport, partly moved from later testsets; the fix is `perf/entropyscaling-barrier`), condenser ≈ 13 s (NonlinearSolve compiled again for the condenser system): condenser test on `newton_solve` (`chunk` keyword), −3.7 s locally | PR #67 |
+| T2 | `test/condenser-newton` | CI runtest +60 s on Julia min after 9b/9c (331 → 390 s): condensation testset ≈ 55 s (first compile of the R454C mixture transport, partly moved from later testsets; the fix is `perf/entropyscaling-barrier`), condenser ≈ 13 s (NonlinearSolve compiled again for the condenser system): condenser test on `newton_solve` (`chunk` keyword), −3.7 s locally | merged (#67) |
 | P1 | `perf/precompile-workload` | PrecompileTools workload: first call of the study 52.5 → 1.0 s, but breaks mixtures (ForwardDiff tag-count collision), see open item 1 | dropped |
 | P2 | `perf/t-ps-newton` | `T_ps(…; phase = :vapor)`: Newton in T at constant p; Clapeyron's p-s flash behind an inference barrier; first `compressor_power` 17.9 → 0.2 s | merged (#43) |
 | 6d | `feature/optimal-flow-vs-tb` | the optimal-flow study as a sweep over the ground temperature (`study_tb`, 9 → −5 °C) | merged (#45) |
@@ -82,18 +82,56 @@ unconstrained solvers can be used.
 | D1 | `docs/data-sources` | data policy and the README's data-sources section | merged (#98) |
 | D2 | `feature/private-data` | private data (`data_dir`, `data_names`, `has_data`, `load_data`), `GenericCirculator` (EU Ecodesign EEI), catalog curves out of the repository, `examples/Project.toml`; next: valves (D3), compressor (D4) | merged (#99) |
 | D3 | `feature/generic-valves` | generic expansion valves sized for a duty (`ElectronicValve(r, Q, Te, Tc)`, `ThermostaticValve(r, Q, Te, Tc)`), no manufacturer defaults; product fits as private data | merged (#100) |
-| D4 | `feature/generic-scroll` | generic scroll compressor (Cuevas et al. 2010 parameters), `with_displacement`; the manufacturer fit as private data; examples' `scroll_model(r; base)`, `part_load_season(…; scroll)` | PR |
+| D4 | `feature/generic-scroll` | generic scroll compressor (Cuevas et al. 2010 parameters), `with_displacement`; the manufacturer fit as private data; examples' `scroll_model(r; base)`, `part_load_season(…; scroll)` | merged (#101) |
+| 7d | `feature/plate-void-fraction` | void fraction direction-aware: Bhagwat & Ghajar (2014) default, Rouhani–Axelsson with the drift sign of the flow, falling film as cross-checks; 7b's low-speed condenser hold-up was an artefact | merged (#102) |
+| – | `docs/effect-ledger` | `docs/dev/effects.md`: every effect studied, its size, when it matters, the simplest adequate model; Next steps (2026-12-12) | merged (#103) |
+| A | `perf/explicit-vapour-states` | fast Clapeyron path (explicit (T, v) vapour states, saturation once per pressure) instead of a simplified cycle: residual 143 → 46 µs, season 68 → 27 s, physics unchanged | merged (#104) |
 | 10 | `feature/borehole-sizing` | borehole and collector sizing: hydraulic vs thermal optimum over borehole diameter, collector diameter/SDR and depth (larger holes and pipes for deep boreholes: lower linear losses, different Rb and flow regime), with the optimal flow; natural convection in groundwater-filled holes (Gustafsson & Westerlund; Spitler et al. 2016) | planned (user, 2026-11-20) |
 | 6b | `feature/zone-switching` | zone appearance/collapse (Bell 2015 bounded-Q algorithm, Bonilla switching): needed for the condenser / R744 gas cooler or another expansion-valve control | deferred (cycle closure) |
 | 7 | `spike/mtk` | how much ModelingToolkit integration is worthwhile: the simplified cycle in MTK (compile, run, robustness), most natural at the dynamic steps | low priority (user, 2026-12-12) |
-| 8 | dynamic model (D0–D3) | see Next steps (2026-12-12): simplified cycle first, then evaporator + valve dynamics (hunting) | in progress |
-| 8a | `feature/dynamic-evaporator` | dynamic step 1: moving-boundary evaporator (two zones, walls) with TXV bulb / PI electronic valve, `simulate` (OrdinaryDiffEqRosenbrock extension); no hunting in the linearised loops, floodback on large steps (zone switching next) | PR |
-| 8b | `feature/zone-switching-dynamics` | flooded configuration (two-phase outlet, wet suction) and switching (`simulate` with callbacks, `SwitchedLoop`), `SensorDelay` (dead time as n lags): TXV hunting reproduced (oversized valve + dead time: limit cycle with floodback) | PR |
+| 8 | dynamic model | see Next steps (2026-12-12) and (2026-12-21): evaporator + valve (D1, 8a–8b; hunting study 8c–8m), closed cycle (D2a–D2c, on/off, Cd); dynamic rows below are labelled 8x and D2x (D1–D4 above are the data branches) | in progress |
+| 8a | `feature/dynamic-evaporator` | dynamic step 1: moving-boundary evaporator (two zones, walls) with TXV bulb / PI electronic valve, `simulate` (OrdinaryDiffEqRosenbrock extension); no hunting in the linearised loops, floodback on large steps (zone switching next) | merged (#105) |
+| 8b | `feature/zone-switching-dynamics` | flooded configuration (two-phase outlet, wet suction) and switching (`simulate` with callbacks, `SwitchedLoop`), `SensorDelay` (dead time as n lags): TXV hunting reproduced (oversized valve + dead time: limit cycle with floodback) | merged (#106) |
+| 8c | `feature/superheat-cells` | `DynamicEvaporator(; cells = N)`: superheat zone in N moving cells; does not supply the lag behind hunting | merged (#107) |
+| 8d | `feature/hunting-indicators` | `MSSLine`, `MistOutlet`, standard MSS map (`examples/hunting_map.jl`): predicted MSS rises at part load / low Te (loop gain) | merged (#108) |
+| 8e | `feature/dryout-outlet` | quasi-steady dryout in the two-phase zone (`x_dryout`, Cooper): mean dryout stabilises | merged (#109) |
+| 8f | `feature/distributed-outlet` | finite-volume study model of the outlet: the void model (two-phase liquid hold-up) decides the MSS; slip models agree | merged (#110) |
+| 8g | `feature/local-twophase-htc` | local two-phase coefficient shape along the plate: no effect on the MSS | merged (#111) |
+| 8h | `feature/fv-cell-centred` | cell-centred finite volumes: resolved dryout does not stabilise; quasi-steady `x_dryout` for capacity only | merged (#112) |
+| 8i | `feature/txv-void-sensitivity` | void-model sensitivity with the thermostatic valve; mean void at the operating point's mass flux | merged (#113) |
+| 8j | `feature/gain-schedule` | superheat PI gain scheduled with the mass flow (Kp ∝ ṁ) | merged (#114) |
+| 8k | `feature/valve-limits` | PI rest condition = integrator rate; EEV MOP; TXV stroke / MOP options | merged (#115) |
+| 8l | `feature/superheat-high-te` | superheat at high Te: EEV saturation vs MOP vs TXV droop (`examples/superheat_high_te.jl`) | merged (#116) |
+| 8m | `feature/mean-void-mass-flux` | `void_flow_weight`: mean void following the flow, damps the oscillation (coupling strength uncertain); hunting study closed | merged (#117) |
+| D2a | `feature/dynamic-condenser` | dynamic moving-boundary condenser | merged (#118) |
+| D2b | `feature/closed-cycle-dynamics` | closed-cycle dynamics (compressor quasi-steady, charge conserved) | merged (#119) |
+| D2b-2 | `feature/cycle-switching` | `CycleMode` (four configurations), wet suction, flash gas, switching in the cycle; PI pressure filter not a remedy | merged (#120) |
+| D2c-1 | `feature/cycle-onoff` | start-up from rest: `rest_state`, side charges, discharge and liquid line states, PI valve hold; start-up loss 2–9 s | merged (#121) |
+| D2c-2a | `feature/compressor-thermal` | `CompressorShell`: lumped shell, suction heating, loss to the enclosure air; cold start 66 s of capacity | merged (#122) |
+| D2c-2b | `feature/onoff-cycles` | `simulate_onoff`, `PeriodicHold`, `degradation_coefficient`: model Cd 0.985–0.993 vs EN 14825's 0.9 | merged (#123) |
+| D2c-3 | `feature/scop-cd`, `docs/season-hang-correction` | `season_scop(ops; Cd)`: on/off SCOP −21 % at Cd 0.9, −3/−4 % at the model's Cd | merged (#124, #125) |
+| D2c-4 | `feature/cd-low-cr` | Cd at low run fractions with a minimum run time (`examples/cycling_cd.jl`, `CycleCd`): Cd → 1 at low CR; season on/off −1.6 % | merged (#126) |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
 B4 (fixed in step 3): the pressure was mapped onto `(pr_min, pcrit)`, i.e. the reduced pressure
 `pr_min` read as Pa (1e-2 Pa) instead of a pressure.
+
+## Next steps (2026-12-21)
+Status: steady-state model complete for the study's scope; dynamic model through the closed cycle
+with on/off cycling (D2c, #118–#126); hunting study closed (#107–#117: key uncertainty the
+two-phase liquid hold-up). Candidates, to confirm with the user:
+1. **Stop-period losses**: crankcase heater during the stops (a 30 W heater over the long stops of
+   the warm bins likely exceeds the cycling loss itself) and standby power, in `season_scop`.
+2. **Oil**: refrigerant outgassing from the compressor oil at start-up.
+3. **Cd at other points**: the Cd(CR) table is from one point (Te −9 °C, Tc 37 °C) at full speed;
+   repeat at other bins and at the inverter's minimum speed.
+4. Library candidates from the hunting study: mean void following the mass flux (time-varying),
+   a dryout-front state.
+Open from earlier plans: Documenter docs (item 4 of 2026-12-12), borehole sizing (step 10, with
+natural convection in groundwater-filled holes), dynamic borehole (D4 of 2026-12-12: the ILS of 8b coupled to
+the dynamic cycle), MTK spike (low priority). Housekeeping: three legacy example scripts use WGLMakie,
+which is not in `examples/Project.toml` (switch them to CairoMakie or add it, later).
 
 ## Next steps (2026-12-12)
 After 7d (#102). User directions (2026-12-12):
@@ -2421,7 +2459,7 @@ Tests: boundary continuity of the two configurations (conserved quantities, flow
 mass-matrix balances, state map, a −6 K step floods and recovers to the steady state, delay chain
 (27 tests, 21 s). JET clean (switched and plain loops, both valves, with and without delay).
 
-## `feature/superheat-cells` (2026-12-13, in progress; stacked on #106)
+## `feature/superheat-cells` (2026-12-13, merged #107)
 Library: `DynamicEvaporator(; cells = N)`: superheat zone in N equal cells moving with the boundary
 (states h_1 … h_out, Tw2_1 … Tw2_N; per-cell energy with the inter-cell flows eliminated from the
 outlet, ε-NTU per cell from its refrigerant inlet, walls exchanged at the moving cell boundaries).
@@ -2454,7 +2492,7 @@ stable superheat (gain rising sharply at low superheat, droplets at the outlet),
 (one lumped wall), the closed cycle (condensing pressure, D2). Tests: suction-line rates against the
 hand formula, at rest, time constant (38 tests, 25 s).
 
-## `feature/hunting-indicators` (2026-12-13, in progress)
+## `feature/hunting-indicators` (2026-12-13, merged #108)
 Robust approach after the literature check (`docs/dev/hunting-literature.md`): the MSS as an input,
 generic nonlinearities, no committed mechanism.
 - `MSSLine(; θmin, θmax, Qmin, Qmax)`, `minimum_stable_superheat` (Chen 2008 piecewise line, to
@@ -2875,7 +2913,7 @@ not in the inventory (a speed step: tenths of a gram in the desuperheating zone)
 Next (D2b-2): switching in the closed cycle (floodback × flash gas: the valve with a two-phase
 inlet), a mean void following the flow in the closed cycle; then D2c (start-up, on/off cycling).
 
-### D2b-2: switching in the closed cycle (2026-12-15, `feature/cycle-switching`, in progress)
+### D2b-2: switching in the closed cycle (2026-12-15, `feature/cycle-switching`, merged #120)
 `CycleMode(evaporator, condenser)` (four configurations), active refrigerant unknowns per
 configuration in one mass matrix, wet suction (homogeneous density, discharge enthalpy lowered by
 the liquid part), flash gas at the valve (flow × √(ρ_in/ρ_l)), `switch_conditions` / `switch_mode!`
