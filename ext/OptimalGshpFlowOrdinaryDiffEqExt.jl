@@ -2,7 +2,7 @@ module OptimalGshpFlowOrdinaryDiffEqExt
 
 using OptimalGshpFlow: EvaporatorValveLoop, EvaporatorMode, TwoZone, SwitchedLoop, dynamics!, switch_condition, switch_mode!, CondenserLoop,
                         initial_mode, HeatPumpLoop, switch_conditions, CycleMode, PIValve, PeriodicHold, side_charges, rest_state,
-                        shell_after_stop, loop_state, mode_at, NORMAL, _shell_T
+                        shell_after_stop, loop_state, mode_at, NORMAL, _shell_T, oil_after_stop, _oil_M, _oil_T
 import OptimalGshpFlow: simulate, simulate_onoff
 using OrdinaryDiffEqRosenbrock: OrdinaryDiffEqRosenbrock, ODEProblem, solve, Rodas5P, AutoFiniteDiff, ContinuousCallback, VectorContinuousCallback, terminate!
 
@@ -65,14 +65,21 @@ function simulate_onoff(s::HeatPumpLoop, x0, t_on, t_off, n::Integer; mode::Cycl
     y0, t_hold = _start_opening(s.valve, y_start)
     x, md = collect(float.(x0)), mode
     period = t_on + t_off
-    cycles = NamedTuple{(:t_start, :Q, :W, :T_shell, :M_e, :M_c, :retcode)}[]
+    cycles = NamedTuple{(:t_start, :Q, :W, :T_shell, :M_e, :M_c, :M_d, :retcode)}[]
     sol = nothing
     for k in 1:n
         t_stop = (k - 1) * period
         M_e, M_c = side_charges(s, x, t_stop, md)
         ta = t_stop + t_off
         Tk = shell_after_stop(s, _shell_T(s, x), t_off)
-        xr, mr = rest_state(s, M_e, M_c, ta; y_start = y0, T_shell = Tk)
+        M_d, To = nothing, Tk
+        if s.oil !== nothing                       # shell and oil cool together; the oil absorbs from (or gives to) the low side
+            M_d0 = _oil_M(s, x)
+            xr0, _ = rest_state(s, M_e, M_c, ta; y_start = y0, T_shell = Tk, M_d = M_d0)
+            M_d, Tk, To = oil_after_stop(s, M_d0, _shell_T(s, x), _oil_T(s, x), xr0[1], t_off)
+            M_e -= M_d - M_d0
+        end
+        xr, mr = rest_state(s, M_e, M_c, ta; y_start = y0, T_shell = Tk, T_oil = To, M_d = M_d)
         sol = simulate(s, xr, (ta, ta + t_on); mode = mr, δ = δ, alg = alg, saveat = range(ta, ta + t_on; step = dt),
                        tstops = t_hold > 0 ? [ta + t_hold] : Float64[], kwargs...)
         w = sol.prob.p
@@ -86,7 +93,7 @@ function simulate_onoff(s::HeatPumpLoop, x0, t_on, t_off, n::Integer; mode::Cycl
                 W += h * (ls[i].W + ls[i - 1].W) / 2
             end
         end
-        push!(cycles, (t_start = ta, Q = Q, W = W, T_shell = Tk, M_e = M_e, M_c = M_c, retcode = sol.retcode))
+        push!(cycles, (t_start = ta, Q = Q, W = W, T_shell = Tk, M_e = M_e, M_c = M_c, M_d = M_d === nothing ? 0.0 : M_d, retcode = sol.retcode))
         ok || break
         x, md = sol.u[end], mode_at(w, sol.t[end])
     end

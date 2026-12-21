@@ -77,7 +77,7 @@ export plate_flow, line_flow, port_flow, corrugation_froude
 export DynamicEvaporator, ncells, plate_heat_capacity, BulbTXV, PIValve, ValveFriction, friction_band, SensorDelay, SuctionLine, MSSLine, minimum_stable_superheat, MistOutlet, NoMist, pipe_heat_capacity, sensor_time_constant, EvaporatorValveLoop, dynamic_state_names, dynamics!, steady_residual!, loop_state, simulate, side_charges, rest_state,
        EvaporatorMode, TwoZone, Flooded, switch_condition, switch_mode!, SwitchedLoop, mode_at, DynamicCondenser, CondenserLoop, CondenserMode,
        Subcooled, TwoPhaseOutlet, HeatPumpLoop, CycleMode, switch_conditions, CompressorShell,
-       PeriodicHold, shell_after_stop, degradation_coefficient, simulate_onoff
+       PeriodicHold, shell_after_stop, degradation_coefficient, simulate_onoff, OilSump, oil_equilibrium, oil_after_stop
 export PlatePorts, RefrigerantLine, Piping, OilCharge, CompressorCharge, refrigerant_charge, charge_limits, min_room_area
 export Lubricant, OilSolubility, ConstantSolubility, FloryHuggins, NRTL, oil_activity, dissolved_fraction, dissolved_mass
 export POE22, MO3GS, MO4GS, R290_POE22_NRTL, R290_MO3GS_NRTL, R290_MO4GS_NRTL

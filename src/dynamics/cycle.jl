@@ -71,6 +71,70 @@ function CompressorShell(; C = 25 * 480 + 0.9 * 2000, UA_amb = 3.0, UA_su = 6.88
     return CompressorShell(promote(float.((C, UA_amb, UA_su, m_ref, T_amb))...)...)
 end
 
+#= Refrigerant dissolved in the compressor oil (D2c-8, user 2026-12-21): optionally an oil sump in the
+shell (`OilSump`, with a `CompressorShell`), a thermal node of its own (user 2026-12-21, after the oil at
+the shell's lumped temperature T_k ≈ 77 °C held 2.5 wt % running against ≈ 10 % measured, and its
+swing with T_k over on/off cycles undercharged the circuit): the oil temperature T_o exchanges with the
+shell (`UA_ko`) and with the suction gas (`UA_os (ṁ/m_ref)^0.8`, part of the suction heating), the
+thermal networks of hermetic compressors with an oil node (e.g. the UFSC/Embraco models of
+reciprocating compressors) reduced to two nodes. The states T_o and the dissolved refrigerant mass M_d
+follow T_k. M_d relaxes toward the solubility at the suction pressure and T_o
+([`dissolved_fraction`](@ref)): ṁ_des = G (w − w_eq), w = M_d/(M_d + m_oil), with the running
+conductance `G_run` while the compressor runs (agitated sump, foaming: Fortkamp et al. 2012) and the
+quiescent one `G_rest` over a stop (diffusion; [`oil_after_stop`](@ref)). The desorbed vapour joins the
+suction gas: the evaporator delivers ṁ − ṁ_des, the compressor draws ṁ. The heat of desorption
+(liquid at T_o to the suction state) is taken from the oil. Mass is conserved with M_d. Over a stop the
+shell cools to the air and the oil with it ([`oil_after_stop`](@ref)). =#
+
+"""
+    OilSump(; oil = OilCharge(solubility = R290_POE22_NRTL, lubricant = POE22), A = 0.015, k_run = 0.8, G_rest = 1e-5,
+            c_oil = 2000.0, UA_ko = 4.0, UA_os = 10.0, m_ref = 0.045)
+
+Oil sump of a [`HeatPumpLoop`](@ref) with a [`CompressorShell`](@ref): the oil (`oil.ρ_oil oil.V_oil`
+[kg], its `solubility` and `lubricant`; `ΔT_sump` unused) as a thermal node of heat capacity
+`C_o = c_oil m_oil` [J/K] at the temperature T_o, with the conductances `UA_ko` to the shell and
+`UA_os (ṁ/m_ref)^0.8` to the suction gas [W/K] (the shell's heat capacity should then exclude the
+oil's); the mass-transfer conductances [kg/s per unit of refrigerant mass fraction]: running
+`G_run = k_run A` (free surface `A` [m²], `k_run` [kg/(m² s)]) and at rest `G_rest`.
+
+Defaults (assumptions): `k_run` ≈ 0.8 kg/(m² s) from Fortkamp et al. (2012, Test 4: R134a/POE ISO 10
+depressurized, ≈ 40 g desorbed in 58 s from a 40 mm tube at a supersaturation ≈ 0.65, with foaming);
+`A`: a sump of ≈ 14 cm diameter (time constant m_oil/G_run ≈ 80 s for 0.96 kg of oil). `G_rest`:
+diffusion into quiescent oil (penetration theory, D ≈ 1e-9 m²/s, ρ A √(D/(π t)) at t ≈ 10 min), a
+time constant of about a day: refrigerant migrating into the oil over long stops, not over the stops
+of on/off cycling. Both uncertain by a factor of several. Thermal (assumptions): the ratio
+UA_ko/(UA_ko + UA_os) ≈ 0.29 puts the running oil ≈ 30 % of the way from the suction gas to the
+shell's lumped temperature, so that R290 in POE holds ≈ 9 wt % at the reference point (≈ 10 %
+sampled in running scroll compressors); their sum, a time constant C_o/(UA_ko + UA_os) ≈ 140 s.
+"""
+struct OilSump{O <: OilCharge, T <: Real}
+    oil::O
+    G_run::T
+    G_rest::T
+    C_o::T
+    UA_ko::T
+    UA_os::T
+    m_ref::T
+end
+function OilSump(; oil::OilCharge = OilCharge(solubility = R290_POE22_NRTL, lubricant = POE22), A = 0.015, k_run = 0.8, G_rest = 1e-5,
+                 c_oil = 2000.0, UA_ko = 4.0, UA_os = 10.0, m_ref = 0.045)
+    A > 0 && k_run > 0 && G_rest >= 0 && c_oil > 0 && UA_ko >= 0 && UA_os >= 0 && m_ref > 0 ||
+        throw(ArgumentError("OilSump: A, k_run, c_oil, m_ref > 0; G_rest, UA ≥ 0"))
+    v = promote(float(k_run * A), float(G_rest), float(c_oil * oil_mass(oil)), float(UA_ko), float(UA_os), float(m_ref))
+    return OilSump(oil, v...)
+end
+_oil_gas_UA(o::OilSump, m) = o.UA_os * (max(m, zero(m)) / o.m_ref)^0.8
+
+# the oil's refrigerant mass fraction and its equilibrium value at the pressure p and the oil temperature T
+_oil_w(o::OilSump, M_d) = M_d / (M_d + oil_mass(o.oil))
+_oil_w_eq(o::OilSump, r, p, T) = dissolved_fraction(o.oil.solubility, r, o.oil.lubricant, p, T)
+"Refrigerant dissolved in the oil at equilibrium [kg] at the pressure `p` and the oil temperature `T`."
+oil_equilibrium(o::OilSump, r, p, T) = (w = _oil_w_eq(o, r, p, T); oil_mass(o.oil) * w / (1 - w))
+# the desorption flow [kg/s] (negative: absorption) with the conductance G
+_desorption(o::OilSump, r, M_d, p, T, G) = G * (_oil_w(o, M_d) - _oil_w_eq(o, r, p, T))
+# heat taken from the oil per kg desorbed: from the dissolved liquid (saturated liquid at T) to the suction state
+_desorption_dh(r, h_suc, T) = h_suc - h_bubble(r, p_sat(r, T))
+
 """
     CycleMode(evaporator::EvaporatorMode, condenser::CondenserMode)
 
@@ -95,10 +159,11 @@ inlet `Ts_in(t)` and the water inlet `Tw_in(t)` [K]. States: those of the evapor
 liquid line `h_ll`: well-mixed pipe volumes of fixed refrigerant mass `M_dis`, `M_liq` [kg] (defaults:
 1 m of 1/2" tube with vapour, 1 m of 3/8" tube with liquid; time constants M/ṁ ≈ 0.2 s and 1.2 s
 at 20 g/s), not counted in the charge. With a `shell` ([`CompressorShell`](@ref)) its wall
-temperature `T_k` follows as the last state. See [`dynamics!`](@ref), [`steady_residual!`](@ref), [`loop_state`](@ref).
+temperature `T_k` follows, and with an `oil` sump ([`OilSump`](@ref)) the refrigerant mass dissolved
+in the oil `M_d` [kg] as the last state. See [`dynamics!`](@ref), [`steady_residual!`](@ref), [`loop_state`](@ref).
 """
 struct HeatPumpLoop{E <: DynamicEvaporator, C <: DynamicCondenser, K <: ScrollCompressor, V, D <: SensorPath, F1, F2, F3, T <: Real,
-                    S <: Union{Nothing, CompressorShell}}
+                    S <: Union{Nothing, CompressorShell}, O <: Union{Nothing, OilSump}}
     evaporator::E
     condenser::C
     compressor::K
@@ -110,14 +175,16 @@ struct HeatPumpLoop{E <: DynamicEvaporator, C <: DynamicCondenser, K <: ScrollCo
     M_dis::T
     M_liq::T
     shell::S
+    oil::O
 end
 function HeatPumpLoop(; evaporator::DynamicEvaporator, condenser::DynamicCondenser, compressor::ScrollCompressor, valve,
                       Ts_in, Tw_in, speed, delay::SensorPath = SensorDelay(0.0; n = 0), M_dis = 4e-3, M_liq = 25e-3,
-                      shell::Union{Nothing, CompressorShell} = nothing)
+                      shell::Union{Nothing, CompressorShell} = nothing, oil::Union{Nothing, OilSump} = nothing)
+    oil === nothing || shell !== nothing || throw(ArgumentError("HeatPumpLoop: an oil sump needs a compressor shell (the oil at its temperature)"))
     iszero(evaporator.void_flow_weight) ||
         throw(ArgumentError("HeatPumpLoop: a mean void following the flow (void_flow_weight > 0) is not available in the closed cycle yet"))
     M_dis > 0 && M_liq > 0 || throw(ArgumentError("HeatPumpLoop: line masses M_dis, M_liq > 0"))
-    return HeatPumpLoop(evaporator, condenser, compressor, valve, delay, Ts_in, Tw_in, speed, promote(float(M_dis), float(M_liq))..., shell)
+    return HeatPumpLoop(evaporator, condenser, compressor, valve, delay, Ts_in, Tw_in, speed, promote(float(M_dis), float(M_liq))..., shell, oil)
 end
 
 # the evaporator loop seen by the evaporator at the condenser's pressure and outlet enthalpy
@@ -127,20 +194,27 @@ _n_evaporator_states(s::HeatPumpLoop) = 3 + 2 * ncells(s.evaporator) + n_delay_s
 _ic(s::HeatPumpLoop) = _n_evaporator_states(s) + 1          # first condenser state
 _idl(s::HeatPumpLoop) = _ic(s) + 7                          # discharge line enthalpy (then the liquid line's)
 _ik(s::HeatPumpLoop) = _ic(s) + 9                           # the compressor shell's temperature (with a shell)
+_iTo(s::HeatPumpLoop) = _ic(s) + 10                         # the oil's temperature (with an oil sump)
+_iMd(s::HeatPumpLoop) = _ic(s) + 11                         # the refrigerant dissolved in the oil (with an oil sump)
 
 dynamic_state_names(s::HeatPumpLoop) = (dynamic_state_names(_evaporator_view(s, 1.0, 1.0))...,
                                         :p_c, :ζ1, :ζ2, :h_c, :Tw1_c, :Tw2_c, :Tw3_c, :h_dl, :h_ll,
-                                        (s.shell === nothing ? () : (:T_k,))...)
+                                        (s.shell === nothing ? () : (:T_k,))..., (s.oil === nothing ? () : (:T_o, :M_d))...)
 
 # the shell's temperature in the state (nothing without a shell)
 _shell_T(s::HeatPumpLoop, x) = s.shell === nothing ? nothing : x[_ik(s)]
+# the refrigerant dissolved in the oil in the state (zero without an oil sump), and the desorption flow while running
+_oil_M(s::HeatPumpLoop, x) = s.oil === nothing ? zero(eltype(x)) : x[_iMd(s)]
+_running_desorption(::Nothing, s, x, pe) = zero(pe)
+_running_desorption(o::OilSump, s, x, pe) = _desorption(o, s.evaporator.refrigerant, x[_iMd(s)], pe, x[_iTo(s)], o.G_run)
+_oil_T(s::HeatPumpLoop, x) = s.oil === nothing ? nothing : x[_iTo(s)]
 
 # the compressor at the suction state: mass flow, discharge enthalpy and power; with a wet suction
 # (flooded evaporator) the homogeneous density of the suction state and the suction temperature at
 # saturation (the discharge enthalpy lowered by the liquid part h_v − h_suc). The electromechanical
 # losses `W_loss` and, with a shell at `Tk`, its heat to the suction gas `Q_su` (else the gas
 # receives (1 − ξ) of the shaft power, `Q_su` = the losses less ξ W_sh)
-function _compressor(s::HeatPumpLoop, pe, h_suc, pc, t, flooded::Bool, Tk = nothing)
+function _compressor(s::HeatPumpLoop, pe, h_suc, pc, t, flooded::Bool, Tk = nothing, To = nothing)
     r = s.evaporator.refrigerant
     c = with_speed(s.compressor, s.speed(t))
     if flooded
@@ -157,14 +231,18 @@ function _compressor(s::HeatPumpLoop, pe, h_suc, pc, t, flooded::Bool, Tk = noth
     Wsh = cs.W * c.η_drive
     mw = (Wsh - c.W0 * c.speed) / (1 + c.α)                 # internal (compression) power
     W_loss = Wsh - mw
-    Q_su = _shell_heat(s.shell, Tk, m, Tsuc, W_loss, c.ξ * Wsh)
-    return (m = m, h_dis = h_suc + (mw + Q_su) / m, W = cs.W, W_loss = W_loss, Q_su = Q_su)
+    Q_os = _oil_gas_heat(s.oil, To, m, Tsuc)
+    Q_su = _shell_heat(s.shell, Tk, m, Tsuc, W_loss, c.ξ * Wsh) + Q_os
+    return (m = m, h_dis = h_suc + (mw + Q_su) / m, W = cs.W, W_loss = W_loss, Q_su = Q_su, Q_os = Q_os)
 end
+# the oil's heat to the suction gas (zero without an oil sump)
+_oil_gas_heat(::Nothing, To, m, Tsuc) = zero(m)
+_oil_gas_heat(o::OilSump, To, m, Tsuc) = _oil_gas_UA(o, m) * (To - Tsuc)
 _shell_heat(::Nothing, Tk, m, Tsuc, W_loss, ξW) = W_loss - ξW
 _shell_heat(k::CompressorShell, Tk, m, Tsuc, W_loss, ξW) = _shell_UA(k, m) * (Tk - Tsuc)
 _shell_UA(k::CompressorShell, m) = k.UA_su * (max(m, zero(m)) / k.m_ref)^0.8
 # the shell's loss to the air (without a shell: the fraction ξ of the shaft power)
-_shell_loss(::Nothing, Tk, cs) = cs.W_loss - cs.Q_su
+_shell_loss(::Nothing, Tk, cs) = cs.W_loss - cs.Q_su + cs.Q_os
 _shell_loss(k::CompressorShell, Tk, cs) = k.UA_amb * (Tk - k.T_amb)
 # the valve flow with a two-phase inlet (flash gas): × √(ρ_in/ρ_l), ρ_in homogeneous at the inlet
 # quality of the liquid line (smoothly 1 below the bubble point)
@@ -186,10 +264,11 @@ function _cycle_states(s::HeatPumpLoop, x, t, mode::CycleMode)
     xe = view(x, 1:(ic - 1))
     flooded = mode.evaporator === Flooded
     le = flooded ? _loop_state_flooded(ev, xe, t) : _loop_state_two_zone(ev, xe, t)
-    cs = _compressor(s, x[1], x[_ih(ev)], pc, t, flooded, _shell_T(s, x))
+    cs = _compressor(s, x[1], x[_ih(ev)], pc, t, flooded, _shell_T(s, x), _oil_T(s, x))
     m_v = le.m_in * _flash_factor(s, pc, h_ll)
+    m_des = _running_desorption(s.oil, s, x, x[1])
     zc = _cond_heat(s.condenser, pc, ζ1, ζ2, hc, h_dl, (x[ic + 4], x[ic + 5], x[ic + 6]), cs.m, m_v, s.Tw_in(t), mode.condenser)
-    return (ev = ev, xe = xe, le = le, cs = cs, m_v = m_v, zc = zc, ζ2 = ζ2, h_dl = h_dl, h_ll = h_ll)
+    return (ev = ev, xe = xe, le = le, cs = cs, m_v = m_v, zc = zc, ζ2 = ζ2, h_dl = h_dl, h_ll = h_ll, m_des = m_des)
 end
 
 """
@@ -201,15 +280,16 @@ valve flow `m_valve` (with flash gas reduced), the discharge enthalpy `h_dis` an
 heating capacity `Q_h` (to the water), `COP`, the condensing temperature `Tc`, the subcooling `ΔTsub`
 and the condenser outlet quality `x_c`; the enthalpies of the discharge line `h_dl` (at the
 condenser inlet) and of the liquid line `h_ll` (at the valve); the compressor's electromechanical
-losses `W_loss`, its heat to the suction gas `Q_su` and its loss to the air `Q_amb` (without a
-[`CompressorShell`](@ref): the fraction ξ of the shaft power).
+losses `W_loss`, its and the oil's heat to the suction gas `Q_su` (the oil's `Q_os`) and its loss to the air `Q_amb` (without a
+[`CompressorShell`](@ref): the fraction ξ of the shaft power); the refrigerant desorbed from the oil
+`m_des` [kg/s] (zero without an [`OilSump`](@ref)).
 """
 function loop_state(s::HeatPumpLoop, x, t, mode::CycleMode = NORMAL)
     q = _cycle_states(s, x, t, mode)
     Qh = sum(q.zc.Qw)
     return (evaporator = q.le, condenser = q.zc, h_dis = q.cs.h_dis, W = q.cs.W, Q_h = Qh, COP = Qh / q.cs.W, Tc = q.zc.Td,
             ΔTsub = q.zc.Tb - q.zc.T_out, x_c = q.zc.x_out, Tw_out = q.zc.Tw_water[3], m_comp = q.cs.m, m_valve = q.m_v,
-            h_dl = q.h_dl, h_ll = q.h_ll, W_loss = q.cs.W_loss, Q_su = q.cs.Q_su, Q_amb = _shell_loss(s.shell, _shell_T(s, x), q.cs))
+            h_dl = q.h_dl, h_ll = q.h_ll, W_loss = q.cs.W_loss, Q_su = q.cs.Q_su, Q_amb = _shell_loss(s.shell, _shell_T(s, x), q.cs), m_des = q.m_des, Q_os = q.cs.Q_os)
 end
 loop_state(w::SwitchedLoop{<:HeatPumpLoop}, x, t) = loop_state(w.loop, x, t, mode_at(w, t))
 
@@ -288,6 +368,7 @@ function _cycle_dynamics!(dx, x, s::HeatPumpLoop, t, mode::CycleMode, idx::NTupl
     A = zeros(eltype(J), nz, nz + 2)              # the last two columns: the line enthalpies
     b = zeros(eltype(J), nz)
     m_c = cs.m
+    m_e = m_c - q.m_des                            # the evaporator's outflow: the compressor's less the desorbed vapour
     h_e = x[_ih(ev)]
     if two
         hs = _hs(ev, xe)
@@ -297,17 +378,17 @@ function _cycle_dynamics!(dx, x, s::HeatPumpLoop, t, mode::CycleMode, idx::NTupl
                 A[2 + k, j] = _cell_row(J, j, k, N, pe, _h_prev(hs, le.hv, k), hs[k])
             end
         end
-        b[1] = m_v - m_c
-        b[2] = m_v * q.h_ll - m_c * hs[N] + le.Qr1 + le.Qr2
+        b[1] = m_v - m_e
+        b[2] = m_v * q.h_ll - m_e * hs[N] + le.Qr1 + le.Qr2
         for k in 1:N
-            b[2 + k] = m_c * (_h_prev(hs, le.hv, k) - hs[k]) + le.Qr_cells[k]
+            b[2 + k] = m_e * (_h_prev(hs, le.hv, k) - hs[k]) + le.Qr_cells[k]
         end
     else
         for j in 1:(nz + 2)
             A[1, j], A[2, j] = J[1, j], J[2, j]
         end
-        b[1] = m_v - m_c
-        b[2] = m_v * q.h_ll - m_c * h_e + le.Qr1
+        b[1] = m_v - m_e
+        b[2] = m_v * q.h_ll - m_e * h_e + le.Qr1
     end
     hv, hl = zc.hd, zc.hb
     if sub
@@ -340,6 +421,7 @@ function _cycle_dynamics!(dx, x, s::HeatPumpLoop, t, mode::CycleMode, idx::NTupl
     dr = view(A, :, 1:nz) \ b
     dx[il], dx[il + 1] = dh_dl, dh_ll
     _shell_rate!(dx, s.shell, x, s, cs)
+    _oil_rate!(dx, s.oil, x, s, q.m_des, h_e, cs.Q_os)
     # evaporator: refrigerant, walls (pseudo-states when flooded), sensor path, valve
     iw = _iTw1(ev)
     Cw = e.Cw
@@ -398,12 +480,24 @@ end
 _shell_rate!(dx, ::Nothing, x, s, cs) = nothing
 function _shell_rate!(dx, k::CompressorShell, x, s, cs)
     ik = _ik(s)
-    dx[ik] = (cs.W_loss - cs.Q_su - _shell_loss(k, x[ik], cs)) / k.C
+    dx[ik] = (cs.W_loss - (cs.Q_su - cs.Q_os) - _shell_loss(k, x[ik], cs)) / k.C
     return nothing
 end
 
-# refrigerant mass of the circuit (evaporator + condenser; the lines' fixed masses not counted) and
-# its energy (internal energy of evaporator and condenser, M h of the lines) in a configuration
+# the oil: heated by the shell, cooled by the suction gas and by desorption; the dissolved refrigerant
+_oil_rate!(dx, ::Nothing, x, s, m_des, h_suc, Q_os) = nothing
+function _oil_rate!(dx, o::OilSump, x, s, m_des, h_suc, Q_os)
+    ik, io = _ik(s), _iTo(s)
+    Q_ko = o.UA_ko * (x[ik] - x[io])
+    dx[ik] -= Q_ko / s.shell.C
+    dx[io] = (Q_ko - Q_os - m_des * _desorption_dh(s.evaporator.refrigerant, h_suc, x[io])) / o.C_o
+    dx[_iMd(s)] = -m_des
+    return nothing
+end
+
+# refrigerant mass of the circuit (evaporator + condenser, and the refrigerant dissolved in the oil; the
+# lines' fixed masses not counted) and its energy (internal energy of evaporator and condenser, M h of
+# the lines; not the dissolved refrigerant's) in a configuration
 function _inventory(s::HeatPumpLoop, x, t = 0.0, mode::CycleMode = NORMAL)
     idx = _ref_indices(s, mode)
     c = _cycle_conserved(s, [x[i] for i in idx], x, idx, mode, t)
@@ -420,6 +514,7 @@ function _inventory(s::HeatPumpLoop, x, t = 0.0, mode::CycleMode = NORMAL)
     else
         Me, Ue, nE = c[1], c[2], 2
     end
+    Me += _oil_M(s, x)
     mode.condenser === Subcooled && return (Me + c[nE + 1] + c[nE + 3] + c[nE + 5], Ue + c[nE + 2] + c[nE + 4] + c[nE + 6] + El)
     return (Me + c[nE + 1] + c[nE + 3], Ue + c[nE + 2] + c[nE + 4] + El)
 end
@@ -427,11 +522,13 @@ end
 """
     steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
 
-The closed circuit at rest with the refrigerant charge `M` [kg] (evaporator + condenser), in the
+The closed circuit at rest with the refrigerant charge `M` [kg] (evaporator + condenser + dissolved in
+the oil sump, if any), in the
 normal configuration: the evaporator loop's rest equations at the condenser's pressure and the
 liquid line's enthalpy, the condenser's energy and wall balances with the compressor flow in (at the
 discharge line's enthalpy) and the valve flow out, the charge, the lines at the discharge and
-the condenser outlet enthalpies, and with a [`CompressorShell`](@ref) its heat balance.
+the condenser outlet enthalpies, with a [`CompressorShell`](@ref) its heat balance and with an
+[`OilSump`](@ref) the oil at its solubility.
 """
 function steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
     ic = _ic(s)
@@ -453,7 +550,12 @@ function steady_residual!(r, x, s::HeatPumpLoop, t = 0.0; M)
     r[ic + 7] = (h_dl - ls.h_dis) / (zc.hd - zc.hb)
     r[ic + 8] = (h_ll - hc) / (zc.hd - zc.hb)
     if s.shell !== nothing                                  # the shell's heat balance
-        r[_ik(s)] = (ls.W_loss - ls.Q_su - ls.Q_amb) / Qs
+        Q_ko = s.oil === nothing ? zero(Qs) : s.oil.UA_ko * (x[_ik(s)] - x[_iTo(s)])
+        r[_ik(s)] = (ls.W_loss - ls.Q_su + ls.Q_os - ls.Q_amb - Q_ko) / Qs
+    end
+    if s.oil !== nothing                                    # the oil's heat balance, at its solubility
+        r[_iTo(s)] = (s.oil.UA_ko * (x[_ik(s)] - x[_iTo(s)]) - ls.Q_os) / Qs
+        r[_iMd(s)] = _oil_w(s.oil, x[_iMd(s)]) - _oil_w_eq(s.oil, s.evaporator.refrigerant, x[1], x[_iTo(s)])
     end
     return nothing
 end
@@ -527,14 +629,15 @@ end
 """
     side_charges(s::HeatPumpLoop, x, t = 0.0, mode = CycleMode(TwoZone, Subcooled)) -> (M_e, M_c)
 
-Refrigerant charge [kg] of the low side (evaporator) and of the high side (condenser) at the state `x`.
+Refrigerant charge [kg] of the low side (evaporator) and of the high side (condenser) at the state `x`;
+the refrigerant dissolved in the oil (an [`OilSump`](@ref)'s state `M_d`) in neither.
 """
 function side_charges(s::HeatPumpLoop, x, t = 0.0, mode::CycleMode = NORMAL)
     idx = _ref_indices(s, mode)
     c = _cycle_conserved(s, [x[i] for i in idx], x, idx, mode, t)
     N = ncells(s.evaporator)
     Me = mode.evaporator === TwoZone ? c[1] + sum(c[k] for k in 3:(2 + N)) : c[1]
-    return (Me, _inventory(s, x, t, mode)[1] - Me)
+    return (Me, _inventory(s, x, t, mode)[1] - Me - _oil_M(s, x))
 end
 
 # the dew pressure at T (Newton on T_dew from a pressure p of the same order)
@@ -562,10 +665,12 @@ superheated by `SH_rest` [K] for the model, or flooded; the condenser subcooled,
 liquid pooled in the last zone, its vapour and liquid zones at least `ζ_min`). A [`PIValve`](@ref) starts at the
 opening `y_start` (its integrator set to it: a start opening handed over to the controller without a
 bump); a [`BulbTXV`](@ref) at its bulb's reading. `pe0`, `pc0`: starting guesses of the pressures.
-With a [`CompressorShell`](@ref), the shell at `T_shell` [K] (default: the air temperature `T_amb`).
+With a [`CompressorShell`](@ref), the shell at `T_shell` [K] (default: the air temperature `T_amb`); with
+an [`OilSump`](@ref) the oil at `T_oil` (default `T_shell`) and the refrigerant dissolved in it `M_d`
+[kg] (default: at equilibrium with the low side's pressure at `T_oil`, a long stop), not part of `M_e`.
 """
 function rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_start = 0.5, ζ_min = 0.02, SH_rest = 0.1,
-                    pe0 = 4e5, pc0 = 1e6, T_shell = s.shell === nothing ? nothing : s.shell.T_amb)
+                    pe0 = 4e5, pc0 = 1e6, T_shell = s.shell === nothing ? nothing : s.shell.T_amb, T_oil = T_shell, M_d = nothing)
     e, c = s.evaporator, s.condenser
     r, N = e.refrigerant, ncells(e)
     Ts, Tw = s.Ts_in(t), s.Tw_in(t)
@@ -600,7 +705,7 @@ function rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_s
     # high side: subcooled configuration with saturated liquid in the last zone (at least ζ_min long: the
     # liquid pooled at the outlet, no switch at the start), the vapour zone at the discharge of the
     # starting compressor; the zone lengths from the mass (linear in them)
-    h_dis = _compressor(s, pe, he[end], pc, t, emode === Flooded, T_shell).h_dis
+    h_dis = _compressor(s, pe, he[end], pc, t, emode === Flooded, T_shell, s.oil === nothing ? nothing : T_oil).h_dis
     m1 = _cond_conserved(c, pc, 1.0, 0.0, hc, h_dis)[1]           # the whole condenser as the vapour zone,
     m2 = _cond_conserved(c, pc, 0.0, 1.0, hc, h_dis)[3]           # … as the condensation zone,
     ml = c.V * ρ_bubble(r, pc)                                     # … as liquid
@@ -614,6 +719,10 @@ function rest_state(s::HeatPumpLoop, M_e, M_c, t = 0.0; T_pipe = s.Ts_in(t), y_s
     ζ2, cmode = 1 - ζ1 - ζ3, Subcooled
     x = [xe; pc; ζ1; ζ2; hc; Tw; Tw; Tw; h_dis; hc]           # the lines: at the starting discharge, saturated liquid
     s.shell === nothing || push!(x, T_shell)
+    if s.oil !== nothing
+        push!(x, T_oil)
+        push!(x, M_d === nothing ? oil_equilibrium(s.oil, r, pe, T_oil) : M_d)
+    end
     return x, CycleMode(emode, cmode)
 end
 # the valve's states at rest: the sensor or bulb at the pipe temperature, a PI controller's integrator
@@ -659,6 +768,38 @@ _shell_after_stop(::Nothing, T_k, t_off) = nothing
 _shell_after_stop(k::CompressorShell, T_k, t_off) = k.T_amb + (T_k - k.T_amb) * exp(-k.UA_amb * t_off / k.C)
 
 """
+    oil_after_stop(s::HeatPumpLoop, M_d, T_k, T_o, p, t_off; n = 20) -> (M_d, T_k, T_o)
+
+The compressor over a stop of `t_off` [s] with an [`OilSump`](@ref), from the dissolved refrigerant
+`M_d` [kg], the shell at `T_k` and the oil at `T_o` [K]: the shell cooling to the air and exchanging
+with the oil (`UA_ko`), no gas flow; the oil relaxing toward its solubility at the low side's pressure
+`p` [Pa] with the conductance at rest `G_rest` (classic Runge–Kutta, at least `n` steps and at most a
+fifth of the shortest time constant each). The dissolved difference is taken from (or given to) the
+low side's charge. `nothing` without an oil sump.
+"""
+oil_after_stop(s::HeatPumpLoop, M_d, T_k, T_o, p, t_off; n::Integer = 20) = _oil_after_stop(s.oil, s, M_d, T_k, T_o, p, t_off, n)
+_oil_after_stop(::Nothing, s, M_d, T_k, T_o, p, t_off, n) = nothing
+function _oil_after_stop(o::OilSump, s, M_d, T_k, T_o, p, t_off, n)
+    r, k = s.evaporator.refrigerant, s.shell
+    h_v = h_dew(r, p)
+    function f(y)
+        M, Tk, To = y
+        Q_ko = o.UA_ko * (Tk - To)
+        m_abs = -_desorption(o, r, M, p, To, o.G_rest)
+        return SVector(m_abs, (-k.UA_amb * (Tk - k.T_amb) - Q_ko) / k.C, (Q_ko - m_abs * _desorption_dh(r, h_v, To)) / o.C_o)   # absorbed vapour (saturated at p) releases its heat
+    end
+    rate = max(o.G_rest / oil_mass(o.oil), o.UA_ko / o.C_o + o.UA_ko / k.C, k.UA_amb / k.C)
+    n = max(n, ceil(Int, 5 * t_off * rate))
+    h = t_off / n
+    y = SVector(float(M_d), float(T_k), float(T_o))
+    for _ in 1:n
+        k1 = f(y); k2 = f(y + h / 2 * k1); k3 = f(y + h / 2 * k2); k4 = f(y + h * k3)
+        y += h / 6 * (k1 + 2k2 + 2k3 + k4)
+    end
+    return (y[1], y[2], y[3])
+end
+
+"""
     degradation_coefficient(Q, W, period, Q_ss, W_ss) -> (; Cd, CR, COP_ratio)
 
 The cycling degradation coefficient of EN 14825 from a cycle of length `period` [s] delivering the
@@ -682,8 +823,9 @@ On/off cycling from the running state `x0` (configuration `mode`) stopped at `t 
 over the stop ([`shell_after_stop`](@ref)); a [`PIValve`](@ref) with a [`PeriodicHold`](@ref)
 (`t0 = t_off`, period `t_on + t_off`) starts at its held opening (else at `y_start`). `cycles`: per
 cycle the start `t_start`, the heat `Q` and electric energy `W` [J] of the run (trapezoids at
-`dt`), the shell's temperature at the start `T_shell`, the side charges `M_e`, `M_c` and the
-`retcode`; `sol` the last run. With a steady reference see [`degradation_coefficient`](@ref).
+`dt`), the shell's temperature at the start `T_shell`, the side charges `M_e`, `M_c`, the refrigerant
+dissolved in the oil `M_d` (an [`OilSump`](@ref): absorbed from the low side over the stop,
+[`oil_after_stop`](@ref); else 0) and the `retcode`; `sol` the last run. With a steady reference see [`degradation_coefficient`](@ref).
 Assumptions: the sides at rest at each start (stops of minutes: the condenser against the flowing
 water, the evaporator after the brine pump's pre-run); the heat the high side gives to the water
 during the stop and the brine pump's and circulator's power not counted.

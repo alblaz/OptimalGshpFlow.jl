@@ -34,8 +34,8 @@ function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorS
     Tsat = T_dew(r, ref.pc)
     xc = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, CL; h_out = hsub),
                                 [ref.pc, 0.15, 0.75, hsub, Tsat + 5, Tsat - 1, n.Tw_in + 1]), NEWTON_BT; abstol = 1e-10).u
-    mk(valve, sh) = HeatPumpLoop(evaporator = L.evaporator, condenser = dc, compressor = ref.sc, valve = valve, delay = SuctionLine(),
-                                 Ts_in = t -> ref.Ts_in, Tw_in = t -> n.Tw_in, speed = t -> speed, shell = sh)
+    mk(valve, sh, oil = nothing) = HeatPumpLoop(evaporator = L.evaporator, condenser = dc, compressor = ref.sc, valve = valve, delay = SuctionLine(),
+                                                Ts_in = t -> ref.Ts_in, Tw_in = t -> n.Tw_in, speed = t -> speed, shell = sh, oil = oil)
     H0 = mk(L.valve, nothing)
     x0 = [xe; xc; hdis; xc[4]]
     M0 = OptimalGshpFlow._inventory(H0, x0)[1]
@@ -44,16 +44,17 @@ function cycling_machine(; r = ClapeyronRefrigerant("R290"), shell = CompressorS
     xk = solve(NonlinearProblem((res, x, _) -> steady_residual!(res, x, Hk; M = M0), [xs; 340.0]), NEWTON_BT; abstol = 1e-10).u
     lk = loop_state(Hk, xk, 0.0)
     return (mk = mk, valve = L.valve, x = xk, Q = lk.Q_h, W = lk.W, y = lk.evaporator.y, shell = shell, T_shell = xk[end],
-            m = ref.m, Te = ref.Te, Kp = kp)
+            m = ref.m, Te = ref.Te, Kp = kp, M = M0)
 end
 
 # the periodic cycle at the run fraction CR (on-time t_on, start opening 0.02 below the running one held 30 s)
-function cycling_cd(m, CR, t_on; n = 14, t_hold = 30.0)
+# (`oil`: an OilSump, the machine's state `m.x` then with the dissolved mass, see examples/oil_outgassing.jl)
+function cycling_cd(m, CR, t_on; n = 14, t_hold = 30.0, oil = nothing)
     t_off = t_on * (1 - CR) / CR
     v = m.valve
     valve = PIValve(v.model; SH_set = v.SH_set, Kp = v.Kp, Ti = v.Ti, τs = v.τs, y0 = v.y0, y_min = v.y_min,
                     hold = PeriodicHold(m.y - 0.02, t_hold, t_on + t_off; t0 = t_off))
-    cyc, _ = simulate_onoff(m.mk(valve, m.shell), m.x, t_on, t_off, n; reltol = 1e-6, abstol = 1e-8)
+    cyc, _ = simulate_onoff(m.mk(valve, m.shell, oil), m.x, t_on, t_off, n; reltol = 1e-6, abstol = 1e-8)
     c = cyc[end]
     return (degradation_coefficient(c.Q, c.W, t_on + t_off, m.Q, m.W)..., T_shell = c.T_shell, retcode = c.retcode)
 end

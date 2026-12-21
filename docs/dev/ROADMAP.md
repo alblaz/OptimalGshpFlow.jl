@@ -113,7 +113,8 @@ unconstrained solvers can be used.
 | D2c-4 | `feature/cd-low-cr` | Cd at low run fractions with a minimum run time (`examples/cycling_cd.jl`, `CycleCd`): Cd → 1 at low CR; season on/off −1.6 % | merged (#126) |
 | D2c-5 | `feature/stop-losses` | stop-period losses in the season (EN 14825's P_CK, P_SB): `StopLosses` (crankcase heater always on / thermostat on the shell's cooling, standby 8 W), `season_scop(ops; stops)`, `report_stop_losses` | merged (#128) |
 | D2c-6 | `feature/cd-operating-points` | Cd(CR) at the season's cycling bins (on/off full speed at −6 / +3 / +12 °C, inverter minimum speed at +6 / +12 °C): `cycling_machine(; Tb, Tw_in, Vf, speed, Kp = :schedule)`, `CycleCdMap`, `CD_MODEL_POINTS`; shell restart at minimum speed for `StopLosses` | merged (#129) |
-| D2c-7 | `feature/oil-solubility` | refrigerant dissolved in the oil at the suction state: `OilSolubility` (`ConstantSolubility` default, `FloryHuggins` (Tesser 1999), `NRTL`), `dissolved_fraction`, `Lubricant`, fitted R290 sets (POE ISO 22, mineral oils 3GS/4GS), generic `p_sat`; the oil term moves into the evaporator's inventory; `examples/oil_solubility.jl`, data in `examples/data/` | PR |
+| D2c-7 | `feature/oil-solubility` | refrigerant dissolved in the oil at the suction state: `OilSolubility` (`ConstantSolubility` default, `FloryHuggins` (Tesser 1999), `NRTL`), `dissolved_fraction`, `Lubricant`, fitted R290 sets (POE ISO 22, mineral oils 3GS/4GS), generic `p_sat`; the oil term moves into the evaporator's inventory; `examples/oil_solubility.jl`, data in `examples/data/` | merged (#130) |
+| D2c-8 | `feature/oil-outgassing` | the oil in the dynamic cycle: `OilSump` (oil thermal node between shell and suction gas, dissolved refrigerant state, desorption/absorption with running and quiescent conductances, heat of desorption), `oil_after_stop`, `oil_equilibrium`; `examples/oil_outgassing.jl` (cold start, Cd with the oil) | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -126,9 +127,10 @@ with on/off cycling (D2c, #118–#126); hunting study closed (#107–#117: key u
 two-phase liquid hold-up). Candidates, to confirm with the user:
 1. **Stop-period losses**: done (`feature/stop-losses`, results below): standby −1.0 / −1.6 %,
    heater 0 (thermostat, heated room) to −5.9 % (always on).
-2. **Oil**: solubility done (`feature/oil-solubility`, results below); next the outgassing at
-   start-up (`feature/oil-outgassing`: dissolved mass as a shell state, absorption/desorption rate,
-   heat of desorption, the rest state limited by the charge; rerun start-up and Cd).
+2. **Oil**: solubility (`feature/oil-solubility`) and outgassing in the dynamic cycle
+   (`feature/oil-outgassing`) done, results below: the oil's temperature, through the charge it holds,
+   matters more than the desorption rates; Cd at CR 0.2 0.995 → 0.975 on a critically charged circuit.
+   Open: the charge margin (sensitivity of the result), the inverter points, the season.
 3. **Cd at other points**: done (`feature/cd-operating-points`, results below): cycling loss
    −1.26 % on/off, −0.24 % inverter; the inverter's thermostat heater in a cold enclosure ×3.
 4. Library candidates from the hunting study: mean void following the mass flux (time-varying),
@@ -3283,3 +3285,40 @@ where data are missing. This branch is the equilibrium part; the dynamics come n
 - Charge-input cycle (test): same charge with NRTL and ΔT_sump 10 K: more in the oil, less subcooling.
 - Not modelled: the dissolved refrigerant's effect on the oil's density and volume, the composition
   of a blend's dissolved part, foaming. PC-SAFT is the cross-check only (≈ 45 s compile in Clapeyron).
+
+### Refrigerant outgassing from the oil in the dynamic cycle (2026-12-21, `feature/oil-outgassing`)
+Literature read: Fortkamp et al. 2012 (R134a/POE ISO 10 depressurized: desorption with foaming, the
+liquid supersaturated for over a minute; ≈ 0.8 kg/(m² s) per unit supersaturation), Qiao & Laughman
+2022 (oil transport in the cycle at equilibrium; the crankcase/flooded start named as future work).
+Thermal networks with an oil node are common for hermetic reciprocating compressors (UFSC/Embraco,
+≈ 60 nodes); scroll models (Winandy 2002, Dardenne 2015) lump one isothermal wall. No published model
+couples the sump's temperature, solubility and start-up: this one is a two-node reduction.
+- Model: `OilSump` in `HeatPumpLoop` (needs a `CompressorShell`): states T_o (oil, C_o = 2000 J/(kg K)
+  × m_oil) and M_d (dissolved). Oil ↔ shell `UA_ko`, oil ↔ suction gas `UA_os (ṁ/m_ref)^0.8` (part of the
+  gas heating); ṁ_des = G (w − w_eq(p_e, T_o)), G_run = k_run A while running (Fortkamp: k ≈ 0.8, A
+  0.015 m², τ ≈ 80 s), G_rest = 1e-5 kg/s at rest (diffusion: τ ≈ 1 day); the desorbed vapour joins the
+  suction (the evaporator delivers ṁ − ṁ_des), its heat (dissolved liquid at T_o → suction state) from
+  the oil. Over a stop shell and oil cool together and the oil exchanges with the low side
+  (`oil_after_stop`, RK4); `simulate_onoff` carries M_d, T_o. Mass conserved with M_d (test, exact
+  along dx/dt); JET clean.
+- First version with the oil at the shell's lumped T_k (≈ 77 °C): 2.5 wt % running (≈ 10 % measured)
+  and Cd at CR 0.2 0.961 / COP ratio 0.830, independent of the desorption rates: the oil following T_k
+  over the cycles took charge from the circuit. Hence the oil node (user decision 2026-12-21).
+- Calibration (assumption): UA_ko 4, UA_os 10 W/K (ratio: the running oil ≈ 30 % of the way from the
+  suction gas to the shell, ≈ 9 wt % aimed; sum: τ_o ≈ 140 s). Reference point: T_k 55.9 °C (77 without
+  the oil node: the oil carries 130 W of the shell's heat to the gas), T_o 23.4 °C, 68 g dissolved
+  (6.6 wt %); Q 5897 W against 5823 (COP 3.99 against 3.95): less shell loss to the air.
+- Cold start after a long stop (shell and oil at 20 °C, the oil at equilibrium with the low side:
+  112 g, the 44 g above its running content taken from the high side — the sides' equalization over a
+  long stop is not modelled): first 20 min heat deficit 957 kJ against 209 kJ without the oil, COP 3.54
+  against 3.85 (steady 3.99 / 3.95), Te down to −17.8 °C (−10.3). Desorption only ≈ 0.46 g/s for a
+  minute (12 g); then the suction gas cools the oil to ≈ 12 °C and it reabsorbs: ≈ 100–106 g stay
+  dissolved for the 20 min while the shell warms (+1 K/min): the circuit short of ≈ 40 g.
+- Cd (t_on 600 s, periodic): CR 0.2 0.995 → 0.975 (COP ratio 0.978 → 0.896); variants k_run/3 0.975,
+  UA/3 0.981, UA×3 0.985, G_rest×30 0.979. CR 0.5 0.988 → 0.992 (no loss). At low CR the long stops
+  cool the shell, the oil runs colder and holds more: the circuit undercharged through the run.
+- Reading: the oil's effect works through the charge (≈ 0.3 % of heat per gram short, this circuit:
+  210 g in evaporator and condenser, 2 K subcooling, no receiver: critically charged); the desorption
+  rates hardly matter, the oil's temperature does. With a charge margin the effect shrinks: to be
+  quantified before the season uses it. Rig of `test/dynamic_cycle.jl`: its start after a stop of
+  minutes fails as its evaporator fills, with or without the oil (pre-existing; not used by the study).
