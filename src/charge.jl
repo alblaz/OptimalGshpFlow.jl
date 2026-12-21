@@ -293,20 +293,44 @@ Base.@kwdef struct Piping{T <: Real}
 end
 
 """
-    OilCharge(; V_oil = 1.0e-3, ρ_oil = 960.0, w = 0.10)
+    OilCharge(; V_oil = 1.0e-3, ρ_oil = 960.0, w = 0.10, solubility = ConstantSolubility(w),
+              lubricant = Lubricant(), ΔT_sump = 15.0)
 
-Refrigerant dissolved in the compressor oil: oil volume `V_oil` [m³] and density `ρ_oil`, mass
-fraction `w` of refrigerant in the oil–refrigerant mixture (dissolved mass `m_oil w/(1 − w)`).
-Default `w`: ≈ 10 % of R290 in POE VG68 sampled in running scroll compressors (R290
-scrolls commonly use POE); 11 % in a rotary-compressor study, 5–60 % over the literature (oil, pressure and
-sump temperature): the least certain term of the inventory. `V_oil`: a small scroll (≈ 1 L).
+Refrigerant dissolved in the compressor oil: oil volume `V_oil` [m³] and density `ρ_oil`; the
+refrigerant mass fraction w of the oil–refrigerant liquid from `solubility` ([`OilSolubility`](@ref):
+[`ConstantSolubility`](@ref), [`FloryHuggins`](@ref) with the oil `lubricant`) at the suction
+pressure and the sump temperature, the suction gas temperature + `ΔT_sump` (low-side shell: the sump
+is warmer than the suction gas, cooler than the motor; assumption); dissolved mass `m_oil w/(1 − w)`.
+Default: a constant `w` ≈ 10 % (R290 in POE VG68 sampled in running scroll compressors; 11 % in a
+rotary-compressor study, 5–60 % over the literature, with the oil, pressure and sump temperature).
+`V_oil`: a small scroll (≈ 1 L).
 """
-Base.@kwdef struct OilCharge{T <: Real}
-    V_oil::T = 1.0e-3
-    ρ_oil::T = 960.0
-    w::T = 0.10
+struct OilCharge{T <: Real, S <: OilSolubility, L <: Lubricant}
+    V_oil::T
+    ρ_oil::T
+    solubility::S
+    lubricant::L
+    ΔT_sump::T
 end
-dissolved_mass(o::OilCharge) = o.ρ_oil * o.V_oil * o.w / (1 - o.w)
+function OilCharge(; V_oil = 1.0e-3, ρ_oil = 960.0, w = 0.10, solubility::OilSolubility = ConstantSolubility(float(w)),
+                   lubricant::Lubricant = Lubricant(), ΔT_sump = 15.0)
+    V, ρ, ΔT = promote(float(V_oil), float(ρ_oil), float(ΔT_sump))
+    return OilCharge(V, ρ, solubility, lubricant, ΔT)
+end
+oil_mass(o::OilCharge) = o.ρ_oil * o.V_oil
+
+"""
+    dissolved_mass(o::OilCharge, refrigerant, p, T_suc) -> kg
+
+Refrigerant dissolved in the oil at the suction pressure `p` and gas temperature `T_suc` (the sump at
+`T_suc + o.ΔT_sump`): `m_oil w/(1 − w)` with w from [`dissolved_fraction`](@ref).
+`dissolved_mass(o)`: the constant-fraction model's, without a state.
+"""
+function dissolved_mass(o::OilCharge, r, p, T_suc)
+    w = dissolved_fraction(o.solubility, r, o.lubricant, p, T_suc + o.ΔT_sump)
+    return oil_mass(o) * w / (1 - w)
+end
+dissolved_mass(o::OilCharge{<:Real, <:ConstantSolubility}) = oil_mass(o) * o.solubility.w / (1 - o.solubility.w)
 
 """
     CompressorCharge(; V_shell = 2.5e-3, oil = OilCharge())
@@ -314,9 +338,9 @@ dissolved_mass(o::OilCharge) = o.ρ_oil * o.V_oil * o.w / (1 - o.w)
 Low-side scroll: free gas volume `V_shell` [m³] at the suction state (a small scroll ≈ 2–3 L,
 assumption), and the refrigerant dissolved in the oil ([`OilCharge`](@ref)).
 """
-Base.@kwdef struct CompressorCharge{T <: Real}
+Base.@kwdef struct CompressorCharge{T <: Real, O <: OilCharge}
     V_shell::T = 2.5e-3
-    oil::OilCharge{T} = OilCharge()
+    oil::O = OilCharge()
 end
 
 """
@@ -328,11 +352,11 @@ fraction, plate ports, lines and compressor, and the mass scale [kg] of the char
 evaporator reports its channels and ports with the two-phase and suction lines and the compressor
 shell gas (all at its states), the condenser its own with the discharge and liquid lines.
 """
-Base.@kwdef struct ChargeModel{V <: VoidFraction, T <: Real}
+Base.@kwdef struct ChargeModel{V <: VoidFraction, T <: Real, C <: CompressorCharge}
     void::V = BhagwatGhajar()
     ports::PlatePorts{T} = PlatePorts()
     piping::Piping{T} = Piping()
-    compressor::CompressorCharge{T} = CompressorCharge()
+    compressor::C = CompressorCharge()
     scale::T = 0.1
 end
 

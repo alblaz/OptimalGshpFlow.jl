@@ -228,8 +228,8 @@ end
     @test isapprox(z3.ysub, xc.ysub; rtol = 1e-3) && isapprox(n3.pc, n.pc; rtol = 1e-5) && z3.x_out < 1e-4
     @test refrigerant_charge(S3, u3).total ≈ M3 rtol = 1e-10                 # the balance closed by the inventory
     c3 = refrigerant_charge(S3, u3)
-    # the evaporator reports its channels and ports, the two-phase and suction lines and the shell gas
-    @test n3.M_e ≈ sum(c3.evaporator) - c3.evaporator.volume + c3.lines.twophase + c3.lines.suction + c3.compressor.shell rtol = 1e-10
+    # the evaporator reports its channels and ports, the two-phase and suction lines, the shell gas and the oil
+    @test n3.M_e ≈ sum(c3.evaporator) - c3.evaporator.volume + c3.lines.twophase + c3.lines.suction + sum(c3.compressor) rtol = 1e-10
     @test isempty(validity_issues(S3, u3))
     # more charge: more subcooling, liquid backing up into the condenser; less: flash gas at the outlet
     zc(Sx, v) = condenser_zones(Sx.components.condenser, physical(Sx, v).condenser, port_values(Sx, v, :condenser))
@@ -237,6 +237,14 @@ end
     zp, zm = zc(Sp, solve_c(Sp)), zc(Sm, solve_c(Sm))
     @test zp.Tb - zp.T_out > 4 && zp.ysub > z3.ysub
     @test zm.x_out > 1e-3 && zm.ysub < 1e-3 && zm.Tb - zm.T_out < 0.01
+    # oil solubility at the suction state (NRTL, R290/POE22): the same charge, more of it in the oil
+    # than the default 10 % (cold sump, ΔT_sump 10 K): less subcooling; the inventory closes the balance
+    cmo = ChargeModel(compressor = CompressorCharge(oil = OilCharge(solubility = R290_POE22_NRTL, lubricant = POE22, ΔT_sump = 10.0)))
+    So = heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15, Tw_in = 303.15,
+                        charge = ChargeBalance(refrigerant = r, M = M3, model = cmo))
+    uo = solve_c(So)
+    co = refrigerant_charge(So, uo; compressor = cmo.compressor)
+    @test isapprox(co.total, M3; rtol = 1e-10) && co.compressor.oil > c3.compressor.oil && zc(So, uo).ysub < z3.ysub
     # with an electronic valve as well: superheat and subcooling both unknowns (construction only)
     Sv = @inferred heatpump_cycle(evaporator = evap, compressor = comp, condenser = condc, borehole = bhx, Tb = 281.15,
                                   Tw_in = 303.15, valve = ExpansionValve(refrigerant = r, model = ElectronicValve(r, 6000.0, 273.15, 313.15)),

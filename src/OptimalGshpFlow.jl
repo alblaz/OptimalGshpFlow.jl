@@ -53,6 +53,7 @@ include("pump.jl")
 include("refrigerant_pressuredrop.jl")
 include("condensation.jl")
 include("ground.jl")
+include("oil.jl")                # refrigerant dissolved in the oil (solubility), generic p_sat
 include("charge.jl")             # void fractions, ChargeModel: before the components
 include("components/core.jl")
 include("components/cycle.jl")      # before evaporator.jl: CyclePorts
@@ -78,6 +79,8 @@ export DynamicEvaporator, ncells, plate_heat_capacity, BulbTXV, PIValve, ValveFr
        Subcooled, TwoPhaseOutlet, HeatPumpLoop, CycleMode, switch_conditions, CompressorShell,
        PeriodicHold, shell_after_stop, degradation_coefficient, simulate_onoff
 export PlatePorts, RefrigerantLine, Piping, OilCharge, CompressorCharge, refrigerant_charge, charge_limits, min_room_area
+export Lubricant, OilSolubility, ConstantSolubility, FloryHuggins, NRTL, oil_activity, dissolved_fraction, dissolved_mass
+export POE22, MO3GS, MO4GS, R290_POE22_NRTL, R290_MO3GS_NRTL, R290_MO4GS_NRTL
 export ChargeModel, ChargeBalance, held_charge, with_charge, ntu_counterflow
 
 # from "solutiontypes.jl"

@@ -95,8 +95,9 @@ function saturation_T(r::ClapeyronRefrigerant, T)
     return convert(F, p), convert(F, vl), convert(F, vv)
 end
 
-"Saturation pressure [Pa] of a pure fluid at temperature `T` [K]; see [`saturation_T`](@ref)."
-p_sat(r::ClapeyronRefrigerant, T) = saturation_T(r, T)[1]
+# saturation pressure [Pa] of a pure fluid at temperature `T` [K], explicit ([`saturation_T`](@ref));
+# blends: the generic bubble-pressure method of `p_sat` (src/oil.jl)
+p_sat(r::ClapeyronRefrigerant{<:Any, <:Any, <:Any, Pure}, T) = saturation_T(r, T)[1]
 
 # Clapeyron loads the superancillaries of a CoolProp fluid file as the ancillary (initial-guess)
 # equations, available through x0_psat and x0_sat_pure

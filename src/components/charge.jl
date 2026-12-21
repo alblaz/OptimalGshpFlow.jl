@@ -25,7 +25,8 @@ function _evaporator_inventory(c::Evaporator, xs, pe, hei, T_suc, m, model::Char
           ports = Vp * (twophase_density(void, sat, x_in, x_in, Gp, pfl) + ρ_suc))
     lines = (twophase = line_volume(tp) * twophase_density(void, sat, x_in, x_in, line_mass_flux(tp, m), line_flow(tp)),
              suction = line_volume(piping.suction) * ρ_suc)
-    return (hx = hx, lines = lines, shell = model.compressor.V_shell * ρ_suc)
+    oil = dissolved_mass(model.compressor.oil, r, pe, T_suc)           # oil at the suction state
+    return (hx = hx, lines = lines, shell = model.compressor.V_shell * ρ_suc, oil = oil)
 end
 
 # condenser side, from its zone quantities `z` (discharge temperature, outlet quality, subcooling
@@ -56,12 +57,13 @@ end
 
 Refrigerant mass [kg] a cycle evaporator or condenser reports when the charge is an input, at its
 internal unknowns `x` and ports `p`: its channels and ports, with the evaporator the two-phase and
-suction lines and the compressor shell gas, with the condenser the discharge and liquid lines (the
-parts at their states: no property evaluated twice). The oil is in [`ChargeBalance`](@ref).
+suction lines, the compressor shell gas and the refrigerant dissolved in the oil (at the suction
+state, [`dissolved_mass`](@ref)), with the condenser the discharge and liquid lines (the parts at
+their states: no property evaluated twice).
 """
 function held_charge(c::Evaporator, x, p, model::ChargeModel)
     e = _evaporator_inventory(c, x.xs, p.p_suc, p.hei, p.T_suc, p.m, model)
-    return sum(e.hx) + sum(e.lines) + e.shell
+    return sum(e.hx) + sum(e.lines) + e.shell + e.oil
 end
 held_charge(c::Condenser, x, p, model::ChargeModel) = held_charge(c, x, p, _condenser_zones(c, x, p), model)
 function held_charge(c::Condenser, x, p, z, model::ChargeModel)
@@ -73,9 +75,9 @@ end
     ChargeBalance(; refrigerant, M, model = ChargeModel())
 
 The refrigerant charge `M` [kg] as an input of a closed cycle (`heatpump_cycle(…; charge)`): one
-residual, `M_e + M_c + oil − M` (scaled by `M`), with the masses reported by the evaporator and the
-condenser on the nodes `M_e`, `M_c` ([`held_charge`](@ref): channels, ports, lines, shell gas) and
-the refrigerant dissolved in the oil (`model.compressor.oil`). The condenser outlet state follows
+residual, `M_e + M_c − M` (scaled by `M`), with the masses reported by the evaporator and the
+condenser on the nodes `M_e`, `M_c` ([`held_charge`](@ref): channels, ports, lines, shell gas, the
+refrigerant dissolved in the oil with the evaporator). The condenser outlet state follows
 ([`with_charge`](@ref)): subcooling, or flash gas when the charge is short.
 """
 struct ChargeBalance{R <: AbstractRefrigerant, T <: Real, C <: ChargeModel} <: AbstractComponent
@@ -88,7 +90,7 @@ unknowns(::ChargeBalance) = (;)
 ports(::ChargeBalance) = (M_e = Free(), M_c = Free())
 residual_scales(b::ChargeBalance) = (b.M,)
 function residuals!(r, b::ChargeBalance, x, p)
-    r[1] = p.M_e + p.M_c + dissolved_mass(b.model.compressor.oil) - b.M
+    r[1] = p.M_e + p.M_c - b.M
     return nothing
 end
 
@@ -120,7 +122,7 @@ function refrigerant_charge(S, u; void::VoidFraction = BhagwatGhajar(), ports::P
     z = _condenser_zones(condenser, ph.condenser, port_values(S, u, :condenser))
     k = _condenser_inventory(condenser, ph.condenser.xd, z, n.pc, n.m, model)
     lines = (liquid = k.lines.liquid, twophase = e.lines.twophase, suction = e.lines.suction, discharge = k.lines.discharge)
-    cp = (shell = e.shell, oil = dissolved_mass(compressor.oil))
+    cp = (shell = e.shell, oil = e.oil)
     total = sum(e.hx) + sum(k.hx) + sum(lines) + sum(cp)
     ephx, cphx = evaporator.plateheatexchanger, condenser.plateheatexchanger
     return (evaporator = (e.hx..., volume = channel_volume(ephx) + 2port_volume(ports, ephx)),

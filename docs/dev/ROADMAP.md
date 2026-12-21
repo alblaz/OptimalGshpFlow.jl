@@ -112,7 +112,8 @@ unconstrained solvers can be used.
 | D2c-3 | `feature/scop-cd`, `docs/season-hang-correction` | `season_scop(ops; Cd)`: on/off SCOP −21 % at Cd 0.9, −3/−4 % at the model's Cd | merged (#124, #125) |
 | D2c-4 | `feature/cd-low-cr` | Cd at low run fractions with a minimum run time (`examples/cycling_cd.jl`, `CycleCd`): Cd → 1 at low CR; season on/off −1.6 % | merged (#126) |
 | D2c-5 | `feature/stop-losses` | stop-period losses in the season (EN 14825's P_CK, P_SB): `StopLosses` (crankcase heater always on / thermostat on the shell's cooling, standby 8 W), `season_scop(ops; stops)`, `report_stop_losses` | merged (#128) |
-| D2c-6 | `feature/cd-operating-points` | Cd(CR) at the season's cycling bins (on/off full speed at −6 / +3 / +12 °C, inverter minimum speed at +6 / +12 °C): `cycling_machine(; Tb, Tw_in, Vf, speed, Kp = :schedule)`, `CycleCdMap`, `CD_MODEL_POINTS`; shell restart at minimum speed for `StopLosses` | PR |
+| D2c-6 | `feature/cd-operating-points` | Cd(CR) at the season's cycling bins (on/off full speed at −6 / +3 / +12 °C, inverter minimum speed at +6 / +12 °C): `cycling_machine(; Tb, Tw_in, Vf, speed, Kp = :schedule)`, `CycleCdMap`, `CD_MODEL_POINTS`; shell restart at minimum speed for `StopLosses` | merged (#129) |
+| D2c-7 | `feature/oil-solubility` | refrigerant dissolved in the oil at the suction state: `OilSolubility` (`ConstantSolubility` default, `FloryHuggins` (Tesser 1999), `NRTL`), `dissolved_fraction`, `Lubricant`, fitted R290 sets (POE ISO 22, mineral oils 3GS/4GS), generic `p_sat`; the oil term moves into the evaporator's inventory; `examples/oil_solubility.jl`, data in `examples/data/` | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -125,7 +126,9 @@ with on/off cycling (D2c, #118–#126); hunting study closed (#107–#117: key u
 two-phase liquid hold-up). Candidates, to confirm with the user:
 1. **Stop-period losses**: done (`feature/stop-losses`, results below): standby −1.0 / −1.6 %,
    heater 0 (thermostat, heated room) to −5.9 % (always on).
-2. **Oil**: refrigerant outgassing from the compressor oil at start-up.
+2. **Oil**: solubility done (`feature/oil-solubility`, results below); next the outgassing at
+   start-up (`feature/oil-outgassing`: dissolved mass as a shell state, absorption/desorption rate,
+   heat of desorption, the rest state limited by the charge; rerun start-up and Cd).
 3. **Cd at other points**: done (`feature/cd-operating-points`, results below): cycling loss
    −1.26 % on/off, −0.24 % inverter; the inverter's thermostat heater in a cold enclosure ×3.
 4. Library candidates from the hunting study: mean void following the mass flux (time-varying),
@@ -3247,3 +3250,36 @@ Season SCOP (Stockholm, R290):
   unchanged by the refactor; one bin by hand; previous SCOP (4.692) and heater energy (55.7 kWh)
   with the previous tables; `@inferred` on the map, `season_scop` with map and stops. Cost: ≈ 2 min
   per point (setup 20 s, 6 run fractions × 18 s).
+
+### Refrigerant solubility in the oil (2026-12-21, `feature/oil-solubility`)
+User request: oil outgassing, R290 first but usable for other refrigerants, with a simplified fallback
+where data are missing. This branch is the equilibrium part; the dynamics come next.
+- Model: the refrigerant's activity a = p/p_sat(T_oil) as a function of its mass fraction w in the
+  oil, inverted for w (`dissolved_fraction`: safeguarded Newton on values, one final Newton step in
+  the input number type, so ForwardDiff derivatives are exact; ≈ 1 µs per call; JET clean).
+  `FloryHuggins` (Tesser et al. 1999, χ = (d0 + d1/T + d2 ln T)(1 + b1 φ + b2 φ²), r = M_oil/M_ref),
+  `NRTL` (mole fractions from the molar masses), `ConstantSolubility` (default: results unchanged).
+  Fallbacks: no data → `FloryHuggins(d0 = 0)` (athermal: an upper bound, ≈ 2× the measured w for R290)
+  or a constant fraction; blends as one pseudo-component at the bubble pressure (generic `p_sat`).
+- Inventory: `OilCharge(; solubility, lubricant, ΔT_sump = 15)`, w at the suction pressure and the
+  sump at T_suc + ΔT_sump (assumption: low-side shell, sump between suction gas and motor); the term
+  is now part of the evaporator's `held_charge` (`M_e`), not of `ChargeBalance`.
+- Data (`examples/data/`, factual values cited in the headers): Czubinski et al. 2020 (R290/POE ISO 22,
+  20 points, 283–353 K), Wang et al. 2021 (R290 in mineral oils 3GS, 4GS, 2 × 83 points, 253–343 K),
+  Tesser et al. 1999 (R134a, R236fa with POE SW32).
+- Checks: Tesser's R134a/SW32 parameters reproduce their errors (AAD 1.35 / 2.11 / 2.22 % against
+  1.51 / 1.76 / 2.61 %); Czubinski's PC-SAFT (Clapeyron, k_ij 0.04) 6.52 % against 6.56 %.
+- Fits (pressure AAD / max): POE 22 NRTL 10.3 / 22 % (FH χ(T) 12.5 / 38 %; PC-SAFT 6.5 / 16 %;
+  every model is +9…+14 % at the 11 wt % points: likely a composition offset in that series);
+  3GS NRTL 2.5 / 10 %, 4GS NRTL 2.0 / 6 % (FH χ(T) 3.5, 3.2 %). Athermal FH: −50 % bias (R290 is
+  less soluble than ideal). Fits have local minima (multi-start in the example).
+- NRTL over FH: FH with χ(T) saturates near a = 1 (26–47 wt % at a = 0.95) where PC-SAFT and NRTL
+  give ≈ 60 %; FH with χ(φ) fits POE to 2 % but splits the liquid spuriously below ≈ 0 °C. NRTL:
+  monotone from −30 to 100 °C, within 1–3 wt % of PC-SAFT up to a = 0.95.
+- R290 in 0.96 kg of POE: running (suction at Te −10…+5 °C, sump 10–30 K above the suction gas)
+  75–185 g dissolved, against the constant default's 107 g. At rest the oil is miscible: 2 K warmer
+  than the coldest point it would hold 1.3–1.5 kg, more than the charge (384 g): the rest state is
+  set by the charge and the temperatures, not by the solubility alone (next branch).
+- Charge-input cycle (test): same charge with NRTL and ΔT_sump 10 K: more in the oil, less subcooling.
+- Not modelled: the dissolved refrigerant's effect on the oil's density and volume, the composition
+  of a blend's dissolved part, foaming. PC-SAFT is the cross-check only (≈ 45 s compile in Clapeyron).
