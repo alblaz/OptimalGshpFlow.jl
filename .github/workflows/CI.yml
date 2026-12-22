@@ -67,7 +67,7 @@ jobs:
           # Versioned name: the cache key does not include build settings (CPU target, coverage),
           # and a depot built with other settings is restored, then rejected at load time
           # ("Precompiled image ... not available with flags"). Bump when those settings change.
-          # The weekly run with the newest versions has its own cache.
+          # The scheduled run with the newest versions has its own cache.
           cache-name: ${{ inputs.registry-commit && 'julia-newest-v1' || 'julia-cache-v3' }}
           cache-registries: false
       # Fixed dependency versions (.github/registry-commit). Otherwise each new release of a package

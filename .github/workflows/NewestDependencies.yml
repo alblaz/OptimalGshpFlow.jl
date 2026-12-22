@@ -1,10 +1,11 @@
 name: Newest dependencies
-# Pull requests test with the registry pinned in .github/registry-commit. Once a week, the same tests
-# run with the newest registry; if they pass, a pull request moves the pin. If they fail, a new release
+# Pull requests test with the registry pinned in .github/registry-commit. Twice a week, at night,
+# the same tests run with the newest registry; if they pass, a pull request moves the pin: the releases
+# of several days arrive together and cost one recompilation (best merged at the end of a day). If they fail, a new release
 # breaks something: the pin stays, and pull requests are not affected.
 on:
   schedule:
-    - cron: '0 4 * * 1'
+    - cron: '0 2 * * 1,4'      # Monday and Thursday, 02:00 UTC
   workflow_dispatch:
 permissions:
   contents: read
