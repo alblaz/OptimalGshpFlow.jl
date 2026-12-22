@@ -27,7 +27,7 @@ const ev = EvaporatorDesign(
     ΔTs = 3.0,                                       # cooling of the brine [K]
     refrigerant = "R290", secondaryfluid = brine)
 
-const cd = condenser_design(
+const cd = CondenserDesign(
     Q = 7600.0,                                      # heat given to the water [W]
     Tc = 313.15,                                     # condensing temperature [K]
     Tw_in = 303.15, Tw_out = 308.15,                 # water inlet, outlet temperature [K]
