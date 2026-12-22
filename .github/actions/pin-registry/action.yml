@@ -1,0 +1,27 @@
+name: Pin the package registry
+description: >
+  Installs Julia's General registry as it was at one commit, so that Pkg resolves the same dependency
+  versions on every run (also of the test-only packages, for every Julia version). Use it after
+  julia-actions/cache (with cache-registries false) and before any Pkg operation.
+inputs:
+  commit:
+    description: Commit of JuliaRegistries/General (default, the one in .github/registry-commit)
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        set -euo pipefail
+        commit="${COMMIT:-$(cat .github/registry-commit)}"
+        [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $commit"; exit 1; }
+        dir="$HOME/.julia/registries"
+        rm -rf "$dir"
+        mkdir -p "$dir/General"
+        # an unpacked folder without git or tree info: Pkg uses it and never updates it
+        curl -fsSL --retry 3 "https://github.com/JuliaRegistries/General/archive/$commit.tar.gz" |
+          tar -xz -C "$dir/General" --strip-components=1
+        test -f "$dir/General/Registry.toml"
+        echo "General registry at $commit"
