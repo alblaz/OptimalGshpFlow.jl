@@ -10,42 +10,58 @@ between is an optimum.
 This page builds the heat pump of the [home page](../index.md), varies the flow, and finds that optimum. The
 calculations run each time this page is built.
 
-## The heat pump as a function of the flow
+## Describe the heat pump
 
-The machine and the borehole stay the same; only the brine flow changes. It is given relative to the
-design flow, which cools the brine by 3 K at the design point.
+First size the two heat exchangers and describe the borehole. These stay the same throughout the page.
 
 ```@example flow
 using OptimalGshpFlow, NonlinearSolve
 
 const r290 = ClapeyronRefrigerant("R290")
-const antifreeze = "INCOMP::MEA-28%"                 # ethanol-water
-const brine = SecondaryFluid(range(258.15, 303.15, length = 40), antifreeze)
+const brine = SecondaryFluid(range(258.15, 303.15, length = 40), "INCOMP::MEA-28%")   # ethanol-water
 const water = SecondaryFluid(range(278.15, 343.15, length = 40), "Water")
 
-const ev = EvaporatorDesign(6000.0, 273.15, 313.15, "R290", antifreeze)
-const cd = condenser_design(7600.0, 313.15, 303.15, 308.15, water)
-const collector = SingleUPipeBorehole(H = 200.0, D = 4.0, λg = 3.0,
-                                      pipe_position = ((0.04, 0.0), (-0.04, 0.0)))
+const ev = EvaporatorDesign(
+    Q = 6000.0,                                      # heat taken from the brine [W]
+    Te = 273.15, Tc = 313.15,                        # evaporating, condensing temperature [K]
+    ΔTs = 3.0,                                       # cooling of the brine [K]
+    refrigerant = "R290", secondaryfluid = brine)
 
+const cd = condenser_design(
+    Q = 7600.0,                                      # heat given to the water [W]
+    Tc = 313.15,                                     # condensing temperature [K]
+    Tw_in = 303.15, Tw_out = 308.15,                 # water inlet, outlet temperature [K]
+    secondaryfluid = water)
+
+const collector = SingleUPipeBorehole(
+    H = 200.0, D = 4.0,                              # length, burial depth [m]
+    λg = 3.0,                                        # conductivity of the filling [W/(m K)]
+    pipe_position = ((0.04, 0.0), (-0.04, 0.0)))     # the two pipes, from the centre [m]
+
+println("design flow: ", round(1000 * ev.Vs, digits = 2), " l/s")
+```
+
+The design flow is the brine flow that is cooled by 3 K at the design point. The next function builds the
+heat pump for another flow, given as a multiple of it: `flow = 0.5` is half the design flow.
+
+```@example flow
 function heat_pump(flow; Tb)
     Vs = flow * ev.Vs                                # brine flow [m³/s]
     evaporator = Evaporator(
         refrigerant = r290, secondaryfluid = brine,
-        plateheatexchanger = PlateHeatExchanger(ev.A, 0.5, 0.15),
+        plateheatexchanger = PlateHeatExchanger(A = ev.A, L = 0.5, W = 0.15),
         hei = nothing, hei_nominal = ev.hei, Vs = Vs, Vref = ev.Vref, ΔTsup = 3.5)
     compressor = Compressor(refrigerant = r290, ηis = 0.7)
     condenser = Condenser(
         refrigerant = r290, secondaryfluid = water,
-        plateheatexchanger = PlateHeatExchanger(cd.A, 0.5, 0.15),
+        plateheatexchanger = PlateHeatExchanger(A = cd.A, L = 0.5, W = 0.15),
         Vs = cd.Vs, Qscale = 7600.0)
     borehole = BoreholeHX(borehole = collector, secondaryfluid = brine,
                           Vs = Vs, λground = 3.0)
     return heatpump_cycle(; evaporator, compressor, condenser, borehole,
                           Tb, Tw_in = 303.15)        # water enters at 30 °C
 end
-
-println("design flow: ", round(1000 * ev.Vs, digits = 2), " l/s")
+nothing # hide
 ```
 
 `Tb` is the temperature of the borehole wall. It falls during the heating season as heat is extracted.
