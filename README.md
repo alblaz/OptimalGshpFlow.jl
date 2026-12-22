@@ -17,6 +17,7 @@ The package uses open data and cited literature.
 | Generic circulator (`GenericCirculator`) | EU Ecodesign regulation for circulators, (EC) 641/2009 as amended by (EU) 622/2012 (EEI procedure); speed range and electronics floor assumed | EU legislation, reusable |
 | Generic scroll compressor (`ScrollCompressor`) | Cuevas et al. (2010), Appl. Therm. Eng. 30, 605–615: identified parameters of a hermetic scroll | cited |
 | Refrigerant solubility in oils (`examples/data/oil_solubility_*.csv`; fitted `R290_*_NRTL`) | Czubinski et al. (2020), Int. J. Refrig. 114, 79–87 (R290/POE ISO 22); Wang et al. (2021), Int. J. Refrig. 124, 13–19 (R290/mineral oils); Tesser et al. (1999), J. Fluorine Chem. 99, 29–36 (R134a, R236fa/POE; model parameters) | measured values transcribed and cited (factual data); articles not redistributed |
+| Certified COP and SCOP of brine-to-water heat pumps (statistics in `docs/dev/ROADMAP.md`) | Heat Pump Keymark data via [hplib](https://github.com/FZJ-IEK3-VSA/hplib), Tjaden, Hoops, Rösken (2021), doi:10.5281/zenodo.5521597 | CC BY 4.0; derived statistics only |
 | Heating curve (`examples/effects.jl`) | Modelica Buildings Library, `SupplyReturnTemperatureReset` | BSD 3-Clause, reimplemented |
 | Correlations and their coefficients | published papers and handbooks, cited in the docstrings | cited |
 

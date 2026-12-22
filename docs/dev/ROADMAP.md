@@ -1,6 +1,6 @@
 # Development roadmap and status
 
-Last updated: 2026-12-21 (feature/cd-operating-points).
+Last updated: 2026-12-22 (feature/season-charge).
 
 ## Goal
 Upgrade the steady-state heat-pump model, one feature at a time:
@@ -114,7 +114,9 @@ unconstrained solvers can be used.
 | D2c-5 | `feature/stop-losses` | stop-period losses in the season (EN 14825's P_CK, P_SB): `StopLosses` (crankcase heater always on / thermostat on the shell's cooling, standby 8 W), `season_scop(ops; stops)`, `report_stop_losses` | merged (#128) |
 | D2c-6 | `feature/cd-operating-points` | Cd(CR) at the season's cycling bins (on/off full speed at −6 / +3 / +12 °C, inverter minimum speed at +6 / +12 °C): `cycling_machine(; Tb, Tw_in, Vf, speed, Kp = :schedule)`, `CycleCdMap`, `CD_MODEL_POINTS`; shell restart at minimum speed for `StopLosses` | merged (#129) |
 | D2c-7 | `feature/oil-solubility` | refrigerant dissolved in the oil at the suction state: `OilSolubility` (`ConstantSolubility` default, `FloryHuggins` (Tesser 1999), `NRTL`), `dissolved_fraction`, `Lubricant`, fitted R290 sets (POE ISO 22, mineral oils 3GS/4GS), generic `p_sat`; the oil term moves into the evaporator's inventory; `examples/oil_solubility.jl`, data in `examples/data/` | merged (#130) |
-| D2c-8 | `feature/oil-outgassing` | the oil in the dynamic cycle: `OilSump` (oil thermal node between shell and suction gas, dissolved refrigerant state, desorption/absorption with running and quiescent conductances, heat of desorption), `oil_after_stop`, `oil_equilibrium`; `examples/oil_outgassing.jl` (cold start, Cd with the oil) | PR |
+| D2c-8 | `feature/oil-outgassing` | the oil in the dynamic cycle: `OilSump` (oil thermal node between shell and suction gas, dissolved refrigerant state, desorption/absorption with running and quiescent conductances, heat of desorption), `oil_after_stop`, `oil_equilibrium`; `examples/oil_outgassing.jl` (cold start, Cd with the oil) | merged (#131) |
+| D2c-9 | `docs/oil-sump-bracket`, `feature/oil-charge-margin` | the oil's running temperature bracketed (measured sumps); the oil's effect on Cd against the charge margin | merged (#132, #133) |
+| D2c-10 | `feature/season-charge` | season with the charge for 5 K subcooling at B0/W35; Cd and oil at that charge; check of the COP against the ideal cycle and certified heat pumps (`examples/carnot_check.jl`) | in progress |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -130,7 +132,9 @@ two-phase liquid hold-up). Candidates, to confirm with the user:
 2. **Oil**: solubility (`feature/oil-solubility`) and outgassing in the dynamic cycle
    (`feature/oil-outgassing`) done, results below: the oil's temperature, through the charge it holds,
    matters more than the desorption rates; Cd at CR 0.2 0.995 → 0.975 on a critically charged circuit.
-   Open: the charge margin (sensitivity of the result), the inverter points, the season.
+   The charge margin (#133) and the season's charge, 5 K subcooling at B0/W35 (`feature/season-charge`,
+   results below), done. Open: the oil's temperature in a scroll, which decides whether the oil costs
+   anything at low run fractions (inverter at minimum speed included).
 3. **Cd at other points**: done (`feature/cd-operating-points`, results below): cycling loss
    −1.26 % on/off, −0.24 % inverter; the inverter's thermostat heater in a cold enclosure ×3.
 4. Library candidates from the hunting study: mean void following the mass flux (time-varying),
@@ -3350,3 +3354,81 @@ couples the sump's temperature, solubility and start-up: this one is a two-node 
   rates hardly matter, the oil's temperature does. With a charge margin the effect shrinks: to be
   quantified before the season uses it. Rig of `test/dynamic_cycle.jl`: its start after a stop of
   minutes fails as its evaporator fills, with or without the oil (pre-existing; not used by the study).
+
+### Season charge and Carnot check (2026-12-22, `feature/season-charge`)
+**Charge.** Season of `part_load_season` (Stockholm, R290, perfect superheat control, no cycling or
+standby losses), the charge set for a subcooling at B0/W35 (borehole wall 0 °C):
+
+| charge set for | charge | SCOP inverter | SCOP on/off | mean subcooling inv. / on-off | inverter flash gas |
+|---|---|---|---|---|---|
+| saturated liquid (reference) | – | 5.984 | 4.769 | 0 / 0 K | 0 |
+| 3 K (7d) | 299 g | 5.925 | 4.801 | 0.15 / 2.4 K | 3829 h |
+| **5 K** | 320 g | 6.016 | 4.818 | 0.8 / 4.7 K | 390 h |
+| 7 K | 348 g | 6.043 | 4.806 | 2.3 / 7.0 K | 0 |
+| 5 K, homogeneous void | 302 g | 6.044 | 4.818 | 2.4 / 5.3 K | 0 |
+
+- 5 K: +1.5 % (inverter) and +0.35 % (on/off) against the 3 K charge; 7 K adds 0.4 % for the inverter
+  (void-model dependent), −0.25 % on/off, for 28 g more. With the model's Cd (no oil) and 8 W standby: 5.94 / 4.68.
+- A fixed 5 K is not feasible for the inverter from ≈ −2 °C outdoors up: at low speed the condensing
+  temperature is only 2.8–3.5 K above the return water.
+- Cd with the charge at the season's level (`cycling_machine(; charge_margin)`, 10-min runs), COP ratio
+  of the cycle at CR 0.2 / 0.5:
+
+  | point | subcooling | no oil | oil, default | oil, near shell |
+  |---|---|---|---|---|
+  | on/off +3 °C | 4.7 K | 0.984 / 0.990 | 0.984 / 0.993 | 0.924 / 0.990 |
+  | inverter +6 °C, speed 0.3 | 2.1 K | 0.989 / 0.992 | 0.989 / 0.994 | 0.926 / 0.990 |
+  | inverter +6 °C, speed 0.3 | 1.2 K | 0.989 / 0.992 | 0.958 / 0.994 | 0.906 / 0.953 |
+
+  Without the oil Cd hardly depends on the charge: the `CD_MODEL_POINTS` tables stay valid. With it, "no
+  effect at 5 K" (D2c-9, reference point) does not hold generally: an oil near the shell's temperature
+  still costs 6–9 % at CR 0.2. The inverter's season charge leaves less subcooling at minimum speed
+  (≈ 0.3 K and less) than the cases above: not run, probably worse.
+
+**Cd against measurements.** EN 14825's Cd for water-based units counts the compressor-off power only,
+Cd = 1 − P_off/P_on; restart losses are taken as negligible. Its default 0.9 thus stands for a standby
+of 10 % of the compressor's power, not for a cycling loss, and must not be combined with
+`StopLosses` (no derivation of the 0.9 found). Corberán et al. 2013 (27 kW R410A water-to-water, scroll,
+solenoid valve closed at the stop, 100 L tank): start-up losses negligible, standby 60 W, Cd 0.991.
+The model at their cycles (140/870, 285/241, 454/150 s on/off): −3.3, −1.4, −0.7 % COP; their COP
+uncertainty is ≈ 2.4 %. Fuentes et al. 2016 (REHVA J.; 40.5 kW): significant start-up losses with a 50 L
+tank (1 − 0.22 (1 − CR)), small with 1000 L. So the model's small loss needs isolated sides and enough
+water: a 10-min run with a 5 K deadband takes ≈ 80 L at CR 0.5, up to ≈ 170 L at CR → 0.
+
+**Carnot check** (user, 2026-12-22; `examples/carnot_check.jl`). η_ref: compressor-only COP over Carnot
+between Te and Tc. η_fluid: COP with EN 14511's boundary (compressor + pump power of the unit's own
+pressure drops) over the ideal COP between the mean water and mean brine temperatures.
+
+| brine in 0 °C, water in 30 °C | Q1 | Te / Tc | COP (EN) | η_ref | η_fluid |
+|---|---|---|---|---|---|
+| on/off, full speed | 6.6 kW | −6.3 / 38.6 °C | 4.22 | 0.62 | 0.46 |
+| inverter, speed 1.0 | 6.6 kW | −6.3 / 38.6 °C | 4.10 | 0.60 | 0.45 |
+| inverter, speed 0.75 | 5.0 kW | −5.7 / 36.5 °C | 4.38 | 0.61 | 0.47 |
+| inverter, speed 0.5 | 3.3 kW | −4.8 / 34.3 °C | 4.70 | 0.61 | 0.50 |
+
+The water leaves at 32–34 °C, not 35 °C: compare η_fluid, not the COP. Over the season η_ref is 0.55–0.62
+(inverter) and 0.59–0.65 (on/off) in every bin; η_fluid 0.39–0.49 and 0.38–0.48.
+
+Certified brine-to-water heat pumps ≤ 20 kW, 0/35 (Heat Pump Keymark, via the hplib database, Tjaden et
+al., CC BY 4.0, state 2024-10; 132 distinct ratings, 19 manufacturers; variants of one machine may count
+more than once); η_fluid = COP/8.99 (brine 0/−3 °C, water 30/35 °C):
+
+| group (certification year) | n | COP p10 / median / p90 | η_fluid median (p90) | SCOP 35 °C, average climate, median (p90) |
+|---|---|---|---|---|
+| on/off, all | 64 | 4.13 / 4.54 / 4.82 | 0.51 (0.54) | 4.90 (5.26) |
+| on/off 2019–2020 | 25 | 4.16 / 4.60 / 4.86 | 0.51 (0.54) | 5.15 (5.31) |
+| on/off 2023–2024 | 12 | 4.29 / 4.58 / 4.79 | 0.51 (0.53) | 4.72 (5.09) |
+| inverter, all | 68 | 4.29 / 4.71 / 5.00 | 0.52 (0.56) | 5.25 (5.75) |
+| inverter 2019–2020 | 28 | 4.23 / 4.66 / 4.91 | 0.52 (0.55) | 5.26 (5.64) |
+| inverter 2023–2024 | 19 | 4.19 / 4.78 / 5.15 | 0.53 (0.57) | 5.45 (6.06) |
+
+- Best: 5.33 (η 0.59, SCOP 6.5–6.7; 6 kW, R32, 2024). One manufacturer's inverter series: COP 4.72–4.87,
+  SCOP 5.2 (2017, R407C) → 5.05–5.10, 5.7–5.9 (2023, R454B). The progress is in the inverter machines, more in the
+  SCOP than at 0/35; on/off units are flat. The year is that of the certificate, not of the design.
+- The model's machine is not optimistic: η_fluid 0.46 (on/off) is at the 11th percentile of the certified
+  on/off units, 0.50 (inverter, half speed) at the 22nd of the inverters; the speed of the certified
+  ratings is not given. A state-of-the-art inverter would reach 0.55–0.59, 10–20 % more COP.
+- The season's SCOP is high because of the temperatures (heat-weighted, inverter: brine in 3.5 °C, water
+  24/26 °C, Te/Tc −1.7/27.6 °C). With the brine entering at 0 °C in every bin, as EN 14825: 5.5 inverter,
+  4.7 on/off (before cycling and standby; Stockholm bins, not EN 14825's). The check does not test the
+  temperatures: the borehole line and the heating curve stay the main assumptions of the absolute SCOP.
