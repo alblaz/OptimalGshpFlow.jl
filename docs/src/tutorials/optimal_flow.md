@@ -147,11 +147,11 @@ peak, until the pump power takes over again.
 
 ## The optimum moves with the ground temperature
 
-Later in the season the borehole is colder and the brine more viscous. Designs usually keep the borehole
-above 0 °C; the case at −5 °C shows an undersized one.
+Later in the season the borehole is colder and the brine more viscous. Here its
+wall cools from 8 to 2 °C.
 
 ```@example flow
-cases = [Tb => sweep(273.15 + Tb) for Tb in (8, 0, -5)]
+cases = [Tb => sweep(273.15 + Tb) for Tb in (8, 5, 2)]
 @assert all(c -> length(c.second) == length(flows) && all(p -> p.valid, c.second), cases)  # hide
 
 fig = Figure(size = (720, 420))
@@ -161,7 +161,7 @@ for (Tb, rows) in cases
     scatter!(ax, [best(rows).flow], [best(rows).COP], color = :black)
 end
 axislegend(ax, "borehole wall", position = :rt)
-ylims!(ax, 2.9, 4.6)
+ylims!(ax, 3.3, 4.4)
 fig
 ```
 
@@ -172,8 +172,9 @@ for (Tb, rows) in cases
 end
 ```
 
-In cold brine the flow turns turbulent only at a much higher flow, where the pump is already too
-expensive. The laminar peak wins, and the best flow is roughly half of the design flow.
+In colder brine the flow turns turbulent only at a higher flow, where the pump costs more. The turbulent
+peak shrinks: at 5 °C the two peaks are almost equal, and the laminar one is just ahead. The best flow then
+drops from slightly above the design flow to about 0.7 times. At 2 °C only the laminar peak is left.
 
 How much does the right flow matter? Compare the optimum with the design flow:
 
@@ -188,10 +189,8 @@ end
 ## What to take away
 
 - The COP must include the pump: without it, the best flow is always the largest one.
-- The curve is flat near the optimum, so the exact flow matters little. Too much flow in cold brine costs
-  more.
-- The best flow is not one number: it falls when the ground gets colder. That is the case for a
-  variable-speed pump.
+- The curve is flat near the optimum: here the design flow is within about 1 % of the best COP.
+- The best flow is not one number. When the ground gets colder it jumps from turbulent to laminar flow.
 
 These numbers hold for this machine and borehole. The pump efficiency, the pipe diameter, the borehole
 depth and the antifreeze all move the optimum. Change them in the code above and run it again: for example
