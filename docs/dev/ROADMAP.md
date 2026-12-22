@@ -3329,6 +3329,22 @@ couples the sump's temperature, solubility and start-up: this one is a two-node 
   end), against 0.995 without the oil. Aardoom et al. 2021 (hybrid thermal model, oil as in Sanvezzo
   Jr & Deschamps) and Leclercq's thesis (oil through the scroll's compression chamber, OCR) bring no
   sump data. To narrow it: a sump temperature measured on a heat-pump scroll.
+- Charge margin (2026-12-21, `feature/oil-charge-margin`; `cycling_machine(; charge_margin)`,
+  `oil_margin_table` in `examples/oil_outgassing.jl`; no receiver, so the extra charge subcools the
+  condenser; the oil's running content added on top of the circuit's charge in each case). CR 0.2,
+  t_on 600 s:
+
+  | margin | charge | subcooling | Q, COP steady | Cd no oil | Cd default oil | Cd oil near shell |
+  |---|---|---|---|---|---|---|
+  | 0 | 210 g | 2.1 K | 5823 W, 3.951 | 0.995 | 0.975 | 0.963 |
+  | +5 % | 220 g | 3.8 K | 5885 W, 3.968 | 0.995 | 0.987 | 0.975 |
+  | +10 % | 231 g | 5.2 K | 5932 W, 3.974 | 0.995 | 0.996 | 0.994 |
+
+  With 5 K of subcooling at the design point the oil's effect on Cd vanishes (the condenser's liquid
+  buffers the ≈ 40 g the cold oil holds); with 2 K it costs 2–3 % of Cd. The design charge of 2 K
+  subcooling is also below the steady optimum (+10 %: +1.9 % heat, +0.6 % COP). The oil's effect is
+  thus a property of an undercharged circuit, not of the oil alone; the season should use a charge
+  with a realistic margin (decision pending), and then the oil can stay off (`oil = nothing`).
 - Reading: the oil's effect works through the charge (≈ 0.3 % of heat per gram short, this circuit:
   210 g in evaporator and condenser, 2 K subcooling, no receiver: critically charged); the desorption
   rates hardly matter, the oil's temperature does. With a charge margin the effect shrinks: to be
