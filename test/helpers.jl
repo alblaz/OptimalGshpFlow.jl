@@ -9,6 +9,11 @@ using ForwardDiff
 
 struct TestTag end
 const TT{V} = ForwardDiff.Tag{TestTag, V}
+# Register the tag before any derivative: ForwardDiff orders nested tags by a counter set at the first
+# use of each tag (the outer one must come first), and only `ForwardDiff.Tag(f, V)` sets it, not the
+# explicit type used here. Otherwise the order depends on what is compiled first: with Clapeyron 0.6.31
+# the derivative inside EntropyScaling's thermal conductivity was counted before ours (DualMismatchError).
+ForwardDiff.tagcount(TT{Float64})
 const JAC_CHUNK = ForwardDiff.Chunk{7}()      # model unknowns: 7 to 11
 
 """Derivative of the scalar function `f` at `x`."""
