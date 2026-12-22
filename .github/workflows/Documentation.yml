@@ -5,9 +5,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['docs/**', '!docs/dev/**', 'src/**', 'ext/**', 'Project.toml', '.github/workflows/Documentation.yml']
+    paths: ['docs/**', '!docs/dev/**', 'src/**', 'ext/**', 'Project.toml', '.github/workflows/Documentation.yml', '.github/registry-commit']
   pull_request:
-    paths: ['docs/**', '!docs/dev/**', 'src/**', 'ext/**', 'Project.toml', '.github/workflows/Documentation.yml']
+    paths: ['docs/**', '!docs/dev/**', 'src/**', 'ext/**', 'Project.toml', '.github/workflows/Documentation.yml', '.github/registry-commit']
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,7 +29,9 @@ jobs:
           version: '1'
       - uses: julia-actions/cache@v2
         with:
-          cache-name: julia-docs-v1
+          cache-name: julia-docs-v2
+          cache-registries: false
+      - uses: ./.github/actions/pin-registry      # fixed dependency versions, as CI.yml
       - name: Install dependencies
         run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
       - name: Build and deploy

@@ -12,6 +12,7 @@ on:
       - '.github/workflows/CompatHelper.yml'
       - '.github/workflows/TagBot.yml'
       - '.github/workflows/Documentation.yml'
+      - '.github/workflows/NewestDependencies.yml'
   pull_request:
     paths-ignore:
       - 'docs/**'
@@ -20,7 +21,13 @@ on:
       - '.github/workflows/CompatHelper.yml'
       - '.github/workflows/TagBot.yml'
       - '.github/workflows/Documentation.yml'
+      - '.github/workflows/NewestDependencies.yml'
   workflow_dispatch:
+  workflow_call:                 # NewestDependencies.yml: the same tests with the newest registry
+    inputs:
+      registry-commit:
+        type: string
+        required: true
 concurrency:
   # Skip intermediate builds: always.
   # Cancel intermediate builds: only if it is a pull request build.
@@ -60,7 +67,14 @@ jobs:
           # Versioned name: the cache key does not include build settings (CPU target, coverage),
           # and a depot built with other settings is restored, then rejected at load time
           # ("Precompiled image ... not available with flags"). Bump when those settings change.
-          cache-name: julia-cache-v2
+          # The weekly run with the newest versions has its own cache.
+          cache-name: ${{ inputs.registry-commit && 'julia-newest-v1' || 'julia-cache-v3' }}
+          cache-registries: false
+      # Fixed dependency versions (.github/registry-commit). Otherwise each new release of a package
+      # low in the solver stack recompiles all that is built on it (≈ 10 min), in any pull request.
+      - uses: ./.github/actions/pin-registry
+        with:
+          commit: ${{ inputs.registry-commit }}
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         with:

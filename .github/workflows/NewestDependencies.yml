@@ -1,0 +1,57 @@
+name: Newest dependencies
+# Pull requests test with the registry pinned in .github/registry-commit. Once a week, the same tests
+# run with the newest registry; if they pass, a pull request moves the pin. If they fail, a new release
+# breaks something: the pin stays, and pull requests are not affected.
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  newest:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.general.outputs.commit }}
+    steps:
+      - id: general
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api repos/JuliaRegistries/General/commits/master --jq .sha)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+  test:
+    needs: newest
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/CI.yml
+    with:
+      registry-commit: ${{ needs.newest.outputs.commit }}
+  update-pin:
+    needs: [newest, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.newest.outputs.commit }}
+          BRANCH: ci/registry-update
+        run: |
+          set -euo pipefail
+          echo "$COMMIT" > .github/registry-commit
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -am "Dependencies: registry pin moved to the newest tested commit"
+          git push --force origin "$BRANCH"      # this branch is only written by this workflow
+          [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ] && exit 0
+          gh pr create --base main --head "$BRANCH" --title "Dependencies: newest tested versions" \
+            --body "The tests pass with the package registry of today ($COMMIT), see $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. CI does not run on this pull request, because a workflow opened it; it runs on main after the merge." ||
+            echo "::warning::No permission to open the pull request (Settings, Actions, General: allow GitHub Actions to create pull requests). Open it from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH"
