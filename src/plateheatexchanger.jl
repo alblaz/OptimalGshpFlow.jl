@@ -23,10 +23,11 @@ struct PlateHeatExchanger{T <: Number}
 end
 
 """
-Constructor 
-===========
+    PlateHeatExchanger(; A, L, W, b = 0.002, ϕ = 1.189, β = 60.0)
+    PlateHeatExchanger(A, L, W; b, ϕ, β)
 
-PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 60.)
+Plate heat exchanger of total area `A` [m²] with plates of length `L` and width `W` [m], pressing depth
+`b` [m], surface enlargement `ϕ` and chevron angle `β` [°]. The number of plates follows from the area.
 
 `β` from the flow direction (60°: hard plate; before the convention was fixed, the plates were given
 as `β = 30` in Wanniarachchi's sense, the same plate).
@@ -35,6 +36,10 @@ function PlateHeatExchanger(A,L,W; b=0.002, ϕ=1.189, β = 60.)
     np =  round(Int, A/(L*W)/ϕ) + 2        # number of total plates, i.e. including the two "blind" plates on the side
     H = (np-1)/2 * b                     # total height of the secondary fluid channels 
     return PlateHeatExchanger(A,L,W,H,np,ϕ,b,β)
+end
+function PlateHeatExchanger(; A, L, W, b = 0.002, ϕ = 1.189, β = 60.)
+    A, L, W, b, ϕ, β = promote(float(A), float(L), float(W), float(b), float(ϕ), float(β))
+    return PlateHeatExchanger(A, L, W; b, ϕ, β)
 end
 
 """
