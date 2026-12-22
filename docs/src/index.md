@@ -41,8 +41,8 @@ water = SecondaryFluid(range(278.15, 343.15, length = 40), "Water")
 # size the heat exchangers: evaporating at 0 °C, condensing at 40 °C, water 30 → 35 °C
 ev = EvaporatorDesign(Q = 6000.0, Te = 273.15, Tc = 313.15,
                       refrigerant = "R290", secondaryfluid = brine)
-cd = condenser_design(Q = 7600.0, Tc = 313.15, Tw_in = 303.15, Tw_out = 308.15,
-                      secondaryfluid = water)
+cd = CondenserDesign(Q = 7600.0, Tc = 313.15, Tw_in = 303.15, Tw_out = 308.15,
+                     secondaryfluid = water)
 
 evaporator = Evaporator(
     refrigerant = r290, secondaryfluid = brine,

@@ -118,7 +118,7 @@ unconstrained solvers can be used.
 | D2c-9 | `docs/oil-sump-bracket`, `feature/oil-charge-margin` | the oil's running temperature bracketed (measured sumps); the oil's effect on Cd against the charge margin | merged (#132, #133) |
 | D2c-10 | `feature/season-charge` | season with the charge for 5 K subcooling at B0/W35; Cd and oil at that charge; check of the COP against the ideal cycle and certified heat pumps (`examples/carnot_check.jl`) | merged (#134) |
 | Doc1 | `docs/documenter-setup` | documentation site (Documenter.jl): `docs/make.jl`, home page with a runnable first heat pump, API reference from the docstrings, own workflow (`Documentation.yml`: site, `src/`, `ext/` changes only; deploys from `main`). Next: tutorial; heat pump pages; borehole and solving; dynamics and results (iterated page by page) | PR |
-| U1 | `feature/keyword-design` | keyword forms of `EvaporatorDesign`, `condenser_design`, `PlateHeatExchanger` (positional forms kept): same results, run time and allocations; home page uses them | in progress |
+| U1 | `feature/keyword-design` | keyword forms of `EvaporatorDesign`, `PlateHeatExchanger` (positional forms kept); new type `CondenserDesign` (keywords, on `condenser_design`): same results, run time and allocations; home page uses them | in progress |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
