@@ -120,7 +120,8 @@ unconstrained solvers can be used.
 | Doc1 | `docs/documenter-setup` | documentation site (Documenter.jl): `docs/make.jl`, home page with a runnable first heat pump, API reference from the docstrings, own workflow (`Documentation.yml`: site, `src/`, `ext/` changes only; deploys from `main`). Next: tutorial; heat pump pages; borehole and solving; dynamics and results (iterated page by page) | merged (#135), site live at https://alblaz.github.io/OptimalGshpFlow.jl/dev/ |
 | U1 | `feature/keyword-design` | keyword forms of `EvaporatorDesign`, `PlateHeatExchanger` (positional forms kept); new type `CondenserDesign` (keywords, on `condenser_design`): same results, run time and allocations; home page uses them | merged (#137) |
 | Doc2 | `docs/tutorial-optimal-flow` | tutorial `docs/src/tutorials/optimal_flow.md`: the brine flow with the best COP (home page machine, CairoMakie figures computed at each build). Optimum 1.05 / 0.70 / 0.65 × design flow at a borehole wall of 8 / 5 / 2 °C (coldest 1–2 °C: user, 2026-12-22), COP +0.2 / +0.7 / +1.2 % against the design flow: two peaks (turbulent best down to 6 °C, laminar from 5 °C), as 9f | merged (#138) |
-| CI1 | `ci/pinned-dependencies` | CI and docs resolve with the package registry fixed at one commit (`.github/registry-commit`): new releases in the solver stack no longer recompile it in every PR (10–14 of the 22–28 min on 2026-12-22). Run with the newest registry twice a week, which proposes the new pin if the tests pass. Possible next: the dynamics tests (≈ 5 of 12 min) in a parallel job | PR |
+| CI1 | `ci/pinned-dependencies` | CI and docs resolve with the package registry fixed at one commit (`.github/registry-commit`): new releases in the solver stack no longer recompile it in every PR (10–14 of the 22–28 min on 2026-12-22). Run with the newest registry twice a week, which proposes the new pin if the tests pass. Possible next: the dynamics tests (≈ 5 of 12 min) in a parallel job | merged (#139); with a full cache: Julia 1 14 min, 1.10 8 min, docs 2.6 min |
+| Doc3 | `docs/heat-pump-pages` | section "The heat pump": method, cycle (p–h diagram), connecting components (evaporator + borehole as one system), evaporator (zones, balances, cost of superheat); all on the home page machine, solved at each build (`docs/homepage_system.jl`). Next: compressor, condenser, valve and charge; then the property backends | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -190,6 +191,14 @@ After 7d (#102). User directions (2026-12-12):
    report (`assets/docs/Optimal_flow_model.pdf`) for inspiration only: check every equation
    against the code.
 5. **MTK** (low priority): after the simplified cycle, starting from it.
+   ModelingToolkit is symbolic, which has advantages and disadvantages (user, 2026-12-22). To test, against
+   `ComponentSystem` on the same small case (evaporator + borehole, 8 equations, page "Connecting components"):
+   - expected gains: `connect` instead of node lists, automatic elimination of unknowns, one model for steady
+     state and dynamics, ready-made component libraries;
+   - expected costs: property functions (Clapeyron, CoolProp) and iterative correlations have to be registered
+     as opaque functions, so little is simplified inside them; compile time; zones that appear or disappear;
+     errors that are harder to trace; a dependency that changes quickly;
+   - measure: same solution, first-call and solve time, range of guesses that converge, lines of code.
 Order (user, 2026-12-12): 1 → 2 → 3 (D1 first), documentation in parallel once 1 is merged; borehole
 sizing (step 10) and further model refinements later.
 

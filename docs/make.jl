@@ -20,6 +20,12 @@ makedocs(
     pages = [
         "Home" => "index.md",
         "Tutorial" => "tutorials/optimal_flow.md",
+        "The heat pump" => [
+            "heatpump/method.md",
+            "heatpump/cycle.md",
+            "heatpump/connecting.md",
+            "heatpump/evaporator.md",
+        ],
         "API reference" => [
             "api/components.md",
             "api/correlations.md",

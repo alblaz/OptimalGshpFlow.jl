@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 170" font-family="Helvetica, Arial, sans-serif" font-size="15">
+  <title>An evaporator and a borehole joined by two nodes</title>
+  <rect width="800" height="170" fill="#ffffff"/>
+  <g stroke="#1f5fa8" stroke-width="2.5"><path d="M230 60H570"/><path d="M230 120H570"/></g>
+  <g fill="#f3f5f7" stroke="#333" stroke-width="1.5"><rect x="50" y="30" width="180" height="120" rx="6"/><rect x="570" y="30" width="180" height="120" rx="6"/></g>
+  <g fill="#1f5fa8"><circle cx="400" cy="60" r="8"/><circle cx="400" cy="120" r="8"/></g>
+  <g text-anchor="middle" fill="#222"><text x="140" y="85" font-weight="bold">Evaporator</text><text x="140" y="108" font-size="13">7 equations</text>
+    <text x="660" y="85" font-weight="bold">Borehole</text><text x="660" y="108" font-size="13">1 equation</text></g>
+  <g text-anchor="middle" fill="#1f5fa8" font-weight="bold"><text x="400" y="42">T_warm</text><text x="400" y="146">T_cold</text></g>
+  <g fill="#555" font-size="13"><text x="238" y="52">Ts_in</text><text x="238" y="138">Ts_out</text><text x="562" y="52" text-anchor="end">Tout</text><text x="562" y="138" text-anchor="end">Tin</text></g>
+</svg>
