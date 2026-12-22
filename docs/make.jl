@@ -19,6 +19,7 @@ makedocs(
                              size_threshold = 600 * 1024, size_threshold_warn = 400 * 1024),
     pages = [
         "Home" => "index.md",
+        "Tutorial" => "tutorials/optimal_flow.md",
         "API reference" => [
             "api/components.md",
             "api/correlations.md",

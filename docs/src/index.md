@@ -13,8 +13,8 @@ component sizes, refrigerant charge, part load and on/off cycling.
 - **Dynamics:** a moving-boundary model of the closed cycle for start-up, cycling and hunting.
 
 !!! note "Under construction"
-    This site is being written. So far it has this page and the API reference; a tutorial and pages on
-    the models follow.
+    This site is being written. So far it has this page, a tutorial and the API reference; pages on the
+    models follow.
 
 ## Installation
 
@@ -99,6 +99,7 @@ validity_issues(system, sol.u)
 
 ## Where to find what
 
+- The [tutorial](tutorials/optimal_flow.md) finds the brine flow with the best COP.
 - The [API reference](api/components.md) lists the components and functions.
 - The [`examples`](https://github.com/alblaz/OptimalGshpFlow.jl/tree/main/examples) folder has the
   studies: optimal brine flow, sizing, part load over a season, refrigerant charge, hunting.
