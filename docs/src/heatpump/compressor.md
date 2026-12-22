@@ -133,7 +133,8 @@ for speed in (1.0, 0.75, 0.5)
     r = solve_speed(speed)
     println("speed ", speed, ":  evaporating ", round(r.Te, digits = 1),
             " °C  condensing ", round(r.Tc, digits = 1), " °C  heat ",
-            round(r.heat / 1000, digits = 2), " kW  COP ", round(r.heat / r.power, digits = 2))
+            round(r.heat / 1000, digits = 2), " kW  COP ",
+            round(r.heat / r.power, digits = 2))
 end
 ```
 
