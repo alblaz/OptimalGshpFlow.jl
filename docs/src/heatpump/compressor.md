@@ -58,8 +58,8 @@ A scroll closes in a pocket of gas and shrinks it by a **fixed volume ratio** ``
 w = (h_i - h_\mathrm{suc}) + v_i \, (p_c - p_i)
 ```
 
-The electric power adds the losses, one part proportional to the work and one to the relative speed ``n``. The refrigerant
-flow follows from the displacement ``\dot V_s``, less the leakage:
+The electric power adds the losses, one part proportional to the work [1, 2] and one to the relative speed ``n`` [3]. The
+refrigerant flow follows from the displacement ``\dot V_s``, less the leakage:
 
 ```math
 W = (1 + \alpha) \, \dot m \, w + W_0 \, n, \qquad
@@ -72,8 +72,10 @@ scroll = ScrollCompressor(Vs = ev.Vref / 0.97)
 nothing # hide
 ```
 
-The default values come from Cuevas et al. [2], who measured a scroll with R134a. Those of a specific
-compressor can be given instead.
+The default ``r_v``, ``\alpha`` and ``W_0`` are those identified by Cuevas et al. [2] for a scroll with R134a; ``W_0`` is scaled
+with the displacement. Two parts are our own simplifications. The leakage term is a straight line through their measured
+volumetric efficiency, as their model has no leakage. The share lost to the room is a fixed 7 %, where they calculate the
+heat exchange with the shell. The values of a specific compressor can be given instead.
 
 ## Efficiency and pressure ratio
 
@@ -166,3 +168,5 @@ compressor.**
    compressor*, Applied Thermal Engineering 22, 107–120.
 2. Cuevas et al. (2010), *Characterization of a scroll compressor under extended operating conditions*, Applied Thermal
    Engineering 30, 605–615.
+3. Dardenne et al. (2015), *Semi-empirical modelling of a variable speed scroll compressor with vapour injection*,
+   International Journal of Refrigeration 54, 76–87.
