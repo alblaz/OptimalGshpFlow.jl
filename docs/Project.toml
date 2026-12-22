@@ -1,0 +1,11 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+NonlinearSolve = "8913a72c-1f9b-4ce2-8d82-65094dcecaec"
+OptimalGshpFlow = "88581aa8-69bd-4e14-9c01-72c63c9c89a0"
+OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
+
+[sources]
+OptimalGshpFlow = {path = ".."}
+
+[compat]
+Documenter = "1"

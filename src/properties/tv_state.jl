@@ -66,7 +66,9 @@ on a log scale (like the pressure). Liquid states map to `u ≈ 0`, vapour at lo
 pressure to `u ≈ 4–6`.
 """
 volume_transform(r::ClapeyronRefrigerant) = Above(r.vmin)
+"Molar volume from the unbounded unknown `u`: [`volume_transform`](@ref)."
 volume_from_R(r::ClapeyronRefrigerant, u) = from_R(volume_transform(r), u)
+"Unbounded unknown of the molar volume `v`: [`volume_transform`](@ref)."
 volume_to_R(r::ClapeyronRefrigerant, v) = to_R(volume_transform(r), v)
 
 ########################

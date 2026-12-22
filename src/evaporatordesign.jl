@@ -13,6 +13,15 @@
 # 6. other extra assumption, we assume a fix volume flow rate, we do not take into account volumetric efficiency of 1, etc.
 =#
 
+"""
+    EvaporatorDesign(Q2nom, Te, Tc, refrigerant, secondaryfluid; U = 2000.0, ΔTs = 3.0, ΔT_l = 1.5)
+
+Size of an evaporator for the duty `Q2nom` [W] at the evaporating and condensing temperatures `Te`, `Tc`
+[K], from an assumed heat transfer coefficient `U` [W/(m² K)]: `refrigerant` and `secondaryfluid` are
+CoolProp names, `ΔTs` [K] is the cooling of the secondary fluid, `ΔT_l` [K] its outlet temperature above
+`Te`. Fields: area `A` [m²], volume flows `Vref` (refrigerant at the outlet) and `Vs` (secondary fluid)
+[m³/s], inlet enthalpy `hei` [J/kg], secondary fluid inlet and outlet `Thh`, `Thl` [K].
+"""
 struct EvaporatorDesign{T <: Number}
     Qnom::T
     refrigerant::String
@@ -45,7 +54,7 @@ end
 - `secondary_fluid`     a valid incompressible antifreeze mixture from CoolProp, 
 - `U`                   design U-value for the heat exchanger (assumed), 
 - `ΔTs`                  secondary fluid temperature difference accross the evaporator, 
-- `ΔT_l`                 secondary fluid temperature difference accross the evaporator.
+- `ΔT_l`                 secondary fluid outlet temperature above `Te`.
 
 Evaluate the design parameters for the evaporator. The design parameter estimated are:
 - `A`       the Area of the heat exchanger, 

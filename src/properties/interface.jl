@@ -76,6 +76,11 @@ function μ_bubble end
 function λ_bubble end
 function μ_dew end
 function λ_dew end
+"""
+    surface_tension(r, p)
+
+Surface tension of the saturated liquid at the pressure `p` [Pa], in N/m.
+"""
 function surface_tension end   # saturated liquid, at the pressure p [N/m]
 
 # temperature at (p, h), any phase (two-phase flash): `ClapeyronRefrigerant` only

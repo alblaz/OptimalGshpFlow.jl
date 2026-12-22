@@ -232,6 +232,11 @@ phase lag). Stands also for the distributed lag of the superheat zone that two l
 `SensorDelay(0.0; n = 0)`: none. States `T_d1 … T_dn`.
 """
 abstract type SensorPath end
+"""
+    SensorDelay(θ; n = 4)
+
+Dead time `θ` [s] of the superheat sensor, as `n` first-order lags: [`SensorPath`](@ref OptimalGshpFlow.SensorPath).
+"""
 struct SensorDelay{N, T <: Real} <: SensorPath
     θ::T
 end
@@ -328,6 +333,11 @@ scan it; the real signal below the MSS is erratic, which a deterministic law can
 """
 abstract type OutletSensing end
 struct NoMist <: OutletSensing end
+"""
+    MistOutlet(line::MSSLine; k = 2.0)
+
+Mist at the evaporator outlet below the minimum stable superheat of `line`: [`OutletSensing`](@ref OptimalGshpFlow.OutletSensing).
+"""
 struct MistOutlet{L <: MSSLine, T <: Real} <: OutletSensing
     line::L
     k::T
