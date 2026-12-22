@@ -39,12 +39,14 @@ brine = SecondaryFluid(range(258.15, 303.15, length = 40), antifreeze)
 water = SecondaryFluid(range(278.15, 343.15, length = 40), "Water")
 
 # size the heat exchangers: evaporating at 0 °C, condensing at 40 °C, water 30 → 35 °C
-ev = EvaporatorDesign(6000.0, 273.15, 313.15, "R290", antifreeze)
-cd = condenser_design(7600.0, 313.15, 303.15, 308.15, water)
+ev = EvaporatorDesign(Q = 6000.0, Te = 273.15, Tc = 313.15,
+                      refrigerant = "R290", secondaryfluid = brine)
+cd = CondenserDesign(Q = 7600.0, Tc = 313.15, Tw_in = 303.15, Tw_out = 308.15,
+                     secondaryfluid = water)
 
 evaporator = Evaporator(
     refrigerant = r290, secondaryfluid = brine,
-    plateheatexchanger = PlateHeatExchanger(ev.A, 0.5, 0.15),
+    plateheatexchanger = PlateHeatExchanger(A = ev.A, L = 0.5, W = 0.15),
     hei = nothing, hei_nominal = ev.hei,             # inlet enthalpy: from the condenser
     Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
 
@@ -52,7 +54,7 @@ compressor = Compressor(refrigerant = r290, ηis = 0.7)
 
 condenser = Condenser(
     refrigerant = r290, secondaryfluid = water,
-    plateheatexchanger = PlateHeatExchanger(cd.A, 0.5, 0.15),
+    plateheatexchanger = PlateHeatExchanger(A = cd.A, L = 0.5, W = 0.15),
     Vs = cd.Vs, Qscale = 7600.0)
 
 pipes = ((0.04, 0.0), (-0.04, 0.0))                  # positions in the borehole [m]

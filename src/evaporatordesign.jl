@@ -14,13 +14,23 @@
 =#
 
 """
-    EvaporatorDesign(Q2nom, Te, Tc, refrigerant, secondaryfluid; U = 2000.0, ΔTs = 3.0, ΔT_l = 1.5)
+    EvaporatorDesign(; Q, Te, Tc, refrigerant, secondaryfluid, U = 2000.0, ΔTs = 3.0, ΔT_l = 1.5)
+    EvaporatorDesign(Q, Te, Tc, refrigerant, secondaryfluid; U, ΔTs, ΔT_l)
 
-Size of an evaporator for the duty `Q2nom` [W] at the evaporating and condensing temperatures `Te`, `Tc`
-[K], from an assumed heat transfer coefficient `U` [W/(m² K)]: `refrigerant` and `secondaryfluid` are
-CoolProp names, `ΔTs` [K] is the cooling of the secondary fluid, `ΔT_l` [K] its outlet temperature above
-`Te`. Fields: area `A` [m²], volume flows `Vref` (refrigerant at the outlet) and `Vs` (secondary fluid)
-[m³/s], inlet enthalpy `hei` [J/kg], secondary fluid inlet and outlet `Thh`, `Thl` [K].
+Size of an evaporator at its design point.
+
+# Arguments
+- `Q`: heat taken up by the evaporator [W]
+- `Te`, `Tc`: evaporating and condensing temperatures [K]
+- `refrigerant`, `secondaryfluid`: CoolProp names, e.g. `"R290"` and `"INCOMP::MEA-28%"`; the keyword
+  form also takes a [`SecondaryFluid`](@ref) (its name is used)
+- `U`: assumed heat transfer coefficient [W/(m² K)]
+- `ΔTs`: cooling of the secondary fluid [K]
+- `ΔT_l`: outlet temperature of the secondary fluid above `Te` [K]
+
+# Fields
+Area `A` [m²]; volume flows `Vref` (refrigerant at the outlet) and `Vs` (secondary fluid) [m³/s]; inlet
+enthalpy `hei` [J/kg]; secondary fluid inlet and outlet `Thh`, `Thl` [K].
 """
 struct EvaporatorDesign{T <: Number}
     Qnom::T
@@ -42,6 +52,13 @@ function EvaporatorDesign(Q2nom,Te,Tc, refrigerant,secondaryfluid; U =2000., ΔT
     Thh = Thl + ΔTs
     return EvaporatorDesign(Q2nom, refrigerant, Vref, Te, secondaryfluid, Vsf, Thh, Thl, A, U, hei)
 end
+
+function EvaporatorDesign(; Q, Te, Tc, refrigerant, secondaryfluid, U = 2000., ΔTs = 3., ΔT_l = 1.5)
+    Q, Te, Tc, U, ΔTs, ΔT_l = promote(float(Q), float(Te), float(Tc), float(U), float(ΔTs), float(ΔT_l))
+    return EvaporatorDesign(Q, Te, Tc, refrigerant, _fluid_name(secondaryfluid); U, ΔTs, ΔT_l)
+end
+_fluid_name(name::AbstractString) = String(name)
+_fluid_name(sf::SecondaryFluid) = sf.name
 
 
 """
