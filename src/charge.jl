@@ -120,6 +120,12 @@ function corrugation_froude(G, x, ρl, ρv, b)
     return c^2 / (9.81 * 2b)
 end
 
+"""
+    void_fraction(model, x, sat, G, flow)
+    void_fraction(model, x, ρl, ρv, G, σ)
+
+Void fraction (vapour share of the flow area) at the quality `x`; arguments: [`VoidFraction`](@ref).
+"""
 void_fraction(m::VoidFraction, x, ρl, ρv, G, σ) = void_fraction(m, x, (ρl, ρv, σ, NaN), G, UPFLOW)
 void_fraction(::Homogeneous, x, sat::Tuple, G, flow) = x / (x + (1 - x) * sat[2] / sat[1])
 void_fraction(::Zivi, x, sat::Tuple, G, flow) = x / (x + (1 - x) * (sat[2] / sat[1])^(2/3))

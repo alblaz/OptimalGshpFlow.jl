@@ -79,4 +79,6 @@ Read it at the start of a session and update it when a branch is finished.
 - `src/utilities.jl`: low-level maps between bounded intervals and ℝ (linear, tanh, sigmoid).
 - `src/borehole.jl`, `src/pipeflow.jl`, `src/plateheatexchanger.jl`, `src/compressor.jl`,
   `src/pressuredrop.jl`: component correlations.
+- `docs/`: documentation site (`include("docs/make.jl")` in the `docs/` env, `docs/src/`; a new source file with
+  docstrings goes in a page of `docs/src/api/`); `docs/dev/` development notes, not part of the site.
 - `examples/`: scripts used for the original study (need NonlinearSolve and Makie in the env).

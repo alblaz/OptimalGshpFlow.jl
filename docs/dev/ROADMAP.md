@@ -116,7 +116,8 @@ unconstrained solvers can be used.
 | D2c-7 | `feature/oil-solubility` | refrigerant dissolved in the oil at the suction state: `OilSolubility` (`ConstantSolubility` default, `FloryHuggins` (Tesser 1999), `NRTL`), `dissolved_fraction`, `Lubricant`, fitted R290 sets (POE ISO 22, mineral oils 3GS/4GS), generic `p_sat`; the oil term moves into the evaporator's inventory; `examples/oil_solubility.jl`, data in `examples/data/` | merged (#130) |
 | D2c-8 | `feature/oil-outgassing` | the oil in the dynamic cycle: `OilSump` (oil thermal node between shell and suction gas, dissolved refrigerant state, desorption/absorption with running and quiescent conductances, heat of desorption), `oil_after_stop`, `oil_equilibrium`; `examples/oil_outgassing.jl` (cold start, Cd with the oil) | merged (#131) |
 | D2c-9 | `docs/oil-sump-bracket`, `feature/oil-charge-margin` | the oil's running temperature bracketed (measured sumps); the oil's effect on Cd against the charge margin | merged (#132, #133) |
-| D2c-10 | `feature/season-charge` | season with the charge for 5 K subcooling at B0/W35; Cd and oil at that charge; check of the COP against the ideal cycle and certified heat pumps (`examples/carnot_check.jl`) | in progress |
+| D2c-10 | `feature/season-charge` | season with the charge for 5 K subcooling at B0/W35; Cd and oil at that charge; check of the COP against the ideal cycle and certified heat pumps (`examples/carnot_check.jl`) | merged (#134) |
+| Doc1 | `docs/documenter-setup` | documentation site (Documenter.jl): `docs/make.jl`, home page with a runnable first heat pump, API reference from the docstrings, own workflow (`Documentation.yml`: site, `src/`, `ext/` changes only; deploys from `main`). Next: tutorial; heat pump pages; borehole and solving; dynamics and results (iterated page by page) | PR |
 | 8b | `feature/ils-ground` | first dynamic ground model: infinite line source with temporal superposition, explicit coupling over a heating season (`examples/season_ils.jl`) | merged (#52) |
 | – | `docs/dev-notes`, `ci/julia-versions` | this file and CLAUDE.md; CI on Julia `1`, `lts`, `min`, `pre` | merged (#24, #25) |
 
@@ -139,7 +140,8 @@ two-phase liquid hold-up). Candidates, to confirm with the user:
    −1.26 % on/off, −0.24 % inverter; the inverter's thermostat heater in a cold enclosure ×3.
 4. Library candidates from the hunting study: mean void following the mass flux (time-varying),
    a dryout-front state.
-Open from earlier plans: Documenter docs (item 4 of 2026-12-12), borehole sizing (step 10, with
+In progress: the documentation site (Doc1 and following, item 4 of 2026-12-12).
+Open from earlier plans: borehole sizing (step 10, with
 natural convection in groundwater-filled holes), dynamic borehole (D4 of 2026-12-12: the ILS of 8b coupled to
 the dynamic cycle), MTK spike (low priority). Housekeeping: three legacy example scripts use WGLMakie,
 which is not in `examples/Project.toml` (switch them to CairoMakie or add it, later).

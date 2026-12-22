@@ -35,6 +35,7 @@ for the scales). [`heatpump_cycle`](@ref) chooses it from the compressor.
 """
 abstract type MassFlowMode end
 struct ImposedMassFlow <: MassFlowMode end
+"Refrigerant mass flow set by the compressor through the port `m`: [`MassFlowMode`](@ref)."
 struct PortMassFlow <: MassFlowMode end
 
 """

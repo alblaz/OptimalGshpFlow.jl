@@ -103,9 +103,11 @@ with the oils [`POE22`](@ref), [`MO3GS`](@ref), [`MO4GS`](@ref).
 const R290_POE22_NRTL = NRTL(a12 = 1.3575, b12 = 18.865, a21 = -4.4417, b21 = 902.76)
 const R290_MO3GS_NRTL = NRTL(a12 = -2.5964, b12 = 1548.2, a21 = -0.97663, b21 = -115.36)
 const R290_MO4GS_NRTL = NRTL(a12 = 1.1065, b12 = 560.94, a21 = -1.928, b21 = 136.37)
-"Lubricants of the solubility data: POE ISO 22 (540.6 g/mol), mineral oils 3GS (318.62) and 4GS (302.87 g/mol)."
+"Polyol ester oil ISO 22 (540.6 g/mol)."
 const POE22 = Lubricant("POE ISO 22", 0.5406)
+"Mineral oil 3GS (318.62 g/mol)."
 const MO3GS = Lubricant("MO 3GS", 0.31862)
+"Mineral oil 4GS (302.87 g/mol)."
 const MO4GS = Lubricant("MO 4GS", 0.30287)
 
 """

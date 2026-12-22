@@ -1,0 +1,38 @@
+name: Documentation
+# Separate from CI, so that the tests do not wait for it; only when the site's content can change.
+# docs/dev/ (development notes) is not part of the site.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['docs/**', '!docs/dev/**', 'src/**', 'ext/**', 'Project.toml', '.github/workflows/Documentation.yml']
+  pull_request:
+    paths: ['docs/**', '!docs/dev/**', 'src/**', 'ext/**', 'Project.toml', '.github/workflows/Documentation.yml']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)"   # as CI.yml
+    permissions:
+      actions: write      # julia-actions/cache deletes its old caches
+      contents: write     # deploydocs pushes to gh-pages (from main only)
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+        with:
+          cache-name: julia-docs-v1
+      - name: Install dependencies
+        run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+      - name: Build and deploy
+        run: julia --project=docs docs/make.jl
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
