@@ -79,7 +79,7 @@ the gas is 13 to 18 % too high. Only a small part of the heat passes through the
 ## The splines
 
 A spline is a smooth curve through a set of known points. [`Refrigerant`](@ref) calls CoolProp once for every point when it is created,
-which takes a few seconds. From then on, a gas property is read from the curve.
+which takes less than 0.1 s once compiled. From then on, a gas property is read from the curve.
 
 **What is stored:**
 
@@ -187,7 +187,7 @@ Measured on a laptop, with propane:
 |:---|:---|:---|
 | One property of the gas | 1 to 6 µs | 0.02 to 0.03 µs |
 | The heat pump of the home page, solved | 10 ms | 5 ms |
-| The first solution in a new session, with compilation | 32 s | 14 s |
+| The first solution in a new session, with compilation | 32 s | 11 s |
 | COP | 4.92918 | 4.92918 |
 
 One spline call is about 100 times faster, but the whole solution only 2 times: the properties of the gas are only a part of the
