@@ -339,7 +339,7 @@ function validity(c::Condenser, x, p; ΔTpinch = 0.1, xd_tol = 1e-3)
 end
 
 """
-    CondenserDesign(; Q, Tc, Tw_in, Tw_out, secondaryfluid, U = 2000.0)
+    CondenserDesign(; Q, Tc, Tw_in, Tw_out, secondaryfluid, U = 1100.0)
 
 Size of a condenser at its design point, as [`EvaporatorDesign`](@ref) for the evaporator.
 
@@ -348,7 +348,10 @@ Size of a condenser at its design point, as [`EvaporatorDesign`](@ref) for the e
 - `Tc`: condensing temperature [K]
 - `Tw_in`, `Tw_out`: water inlet and outlet temperatures [K]
 - `secondaryfluid`: the water, a [`SecondaryFluid`](@ref)
-- `U`: assumed heat transfer coefficient [W/(m² K)]
+- `U`: assumed heat transfer coefficient [W/(m² K)], over the whole area. The default suits a condenser
+  condensing ≈ 2 K above the leaving water, on the default plate (0.5 × 0.15 m): the model then gives
+  ≈ 1100. A smaller condenser has more flow per channel and a higher value (≈ 1500 at a third of the
+  area). Check the solved condensing temperature against `Tc`.
 
 # Fields
 Area `A` [m²] and water volume flow `Vs` [m³/s] (from [`condenser_design`](@ref)); the design point `Q`,
@@ -365,20 +368,20 @@ struct CondenserDesign{T <: Number}
     Vs::T
 end
 
-function CondenserDesign(; Q, Tc, Tw_in, Tw_out, secondaryfluid::SecondaryFluid, U = 2000.)
+function CondenserDesign(; Q, Tc, Tw_in, Tw_out, secondaryfluid::SecondaryFluid, U = 1100.)
     Q, Tc, Tw_in, Tw_out, U = promote(float(Q), float(Tc), float(Tw_in), float(Tw_out), float(U))
     A, Vs = condenser_design(Q, Tc, Tw_in, Tw_out, secondaryfluid; U)
     return CondenserDesign(Q, Tc, Tw_in, Tw_out, secondaryfluid.name, U, A, Vs)
 end
 
 """
-    condenser_design(Q, Tc, Tw_in, Tw_out, water::SecondaryFluid; U = 2000.) -> (; A, Vs)
+    condenser_design(Q, Tc, Tw_in, Tw_out, water::SecondaryFluid; U = 1100.) -> (; A, Vs)
 
 Basic sizing behind [`CondenserDesign`](@ref): heat transfer area `A = Q/(U ΔT_lm)` for condensation at
 `Tc` against water from `Tw_in` to `Tw_out` (desuperheating neglected), and the water volume flow
 `Vs = Q/(ρ cp (Tw_out − Tw_in))`.
 """
-function condenser_design(Q, Tc, Tw_in, Tw_out, water::SecondaryFluid; U = 2000.)
+function condenser_design(Q, Tc, Tw_in, Tw_out, water::SecondaryFluid; U = 1100.)
     ΔTlm = (Tw_out - Tw_in) / log((Tc - Tw_in) / (Tc - Tw_out))
     Tm = (Tw_in + Tw_out) / 2
     return (A = Q / (U * ΔTlm), Vs = Q / (water.ρ(Tm) * water.cp(Tm) * (Tw_out - Tw_in)))

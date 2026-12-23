@@ -11,12 +11,12 @@
     # design point of the examples: R290 discharge from Te = 0 °C (ΔTsup 3.5 K, ηis 0.7) at 40 °C,
     # floor heating 30 → 35 °C
     m, h_in, Q1 = 0.0221, 6.532e5, 7641.0
-    d = condenser_design(Q1, 313.15, 303.15, 308.15, water)
+    d = condenser_design(Q1, 313.15, 303.15, 308.15, water; U = 2000.)
     ΔTlm = 5 / log(10 / 5)
     @test d.A ≈ Q1 / (2000 * ΔTlm) && d.Vs ≈ Q1 / (water.ρ(305.65) * water.cp(305.65) * 5)
     phx = PlateHeatExchanger(d.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
     # keyword forms: the same results as the positional ones, inferred; integers accepted
-    cd = @inferred CondenserDesign(; Q = Q1, Tc = 313.15, Tw_in = 303.15, Tw_out = 308.15, secondaryfluid = water)
+    cd = @inferred CondenserDesign(; Q = Q1, Tc = 313.15, Tw_in = 303.15, Tw_out = 308.15, secondaryfluid = water, U = 2000)
     @test (; cd.A, cd.Vs) === d
     @test (@inferred PlateHeatExchanger(; A = d.A, L = 0.5, W = 0.15)) === phx
     ev_kw = @inferred EvaporatorDesign(; Q = 6000, Te = 273.15, Tc = 313.15, refrigerant = "R290", secondaryfluid = water)

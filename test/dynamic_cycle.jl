@@ -6,7 +6,7 @@
     brine = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), "INCOMP::MEA-28%")
     water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
     phx = PlateHeatExchanger(1.0, 0.5, 0.15)
-    d = condenser_design(7641.0, 313.15, 303.15, 308.15, water)
+    d = condenser_design(7641.0, 313.15, 303.15, 308.15, water; U = 2000.)
     cphx = PlateHeatExchanger(d.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
     pc = PropsSI("P", "T", 313.15, "Q", 0, "R290")
     h_in = h_bubble(r, pc) - cp_bubble(r, pc) * 2.0
