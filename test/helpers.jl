@@ -41,6 +41,6 @@ function newton_solve(f!, u; maxit = 30, tol = 1e-8, chunk = JAC_CHUNK)
     return u, -1
 end
 
-# Spline refrigerant (CoolProp sampling, ≈ 3 s per construction): built once for all test files.
+# Spline refrigerant (CoolProp sampling, ≈ 0.03 s per construction after compilation): built once for all test files.
 # Read-only; fluidproperties.jl tests the constructor itself.
 const SPL_R290 = Refrigerant("R290")
