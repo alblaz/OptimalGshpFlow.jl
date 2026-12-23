@@ -129,17 +129,19 @@ The light grey area is the desuperheating zone, the dark grey area the subcoolin
 water from right to left.
 
 In this machine the COP is highest at about 8 K, but the top is flat: anywhere between 5 and 10 K it is within 0.3 % of the best
-value. The best subcooling is not a fixed number. With the same model it moves to:
+value. The best subcooling depends mostly on the size of the condenser. The one of the home page is small, and the refrigerant condenses
+13 K above the incoming water. With larger ones, the same model gives:
 
-| Change | Best subcooling |
-|:---|:---|
-| Condenser three times as large | 6 K |
-| Scroll compressor instead of constant efficiency | 7 K |
-| Water inlet at 22 °C instead of 30 °C | 5 K |
-| Water inlet at 45 °C instead of 30 °C | 12 K |
+| Condenser area | Condensing temperature above the incoming water, without subcooling | Best subcooling |
+|:---|:---|:---|
+| as on the home page | 12.9 K | 8 K |
+| 2 times as large | 9.4 K | 7 K |
+| 3 times as large | 7.6 K | 6 K |
+| 4 times as large | 6.6 K | 5.5 K |
 
-For comparison, 5 to 7 K is given as the best range by D'Ignazi et al. [1], who refer to work on a propane water-to-water heat pump.
-About 5 K is therefore a reasonable choice when the real value is not known.
+Corberán et al. [1] found the best COP at 5 to 7 K for a 16 kW propane heat pump, with a model checked against
+measurements. As a rule of thumb, they give 1 K less than the temperature difference in the second column. The condensers of three and
+four times the area agree with both. If the real subcooling is not known, 5 K is a reasonable choice.
 
 ## What matters
 
@@ -164,5 +166,5 @@ The temperature of the heating water matters far more than anything inside the c
 
 ## References
 
-1. D'Ignazi, Molinaroli, Bongiorno (2024), *Experimental study of the performance of a water-to-water heat pump equipped with a
-   liquid receiver with different charge levels*, International Journal of Refrigeration 168, 688–695.
+1. Corberán et al. (2011), *Influence of the source and sink temperatures on the optimal refrigerant charge of a water-to-water heat
+   pump*, International Journal of Refrigeration 34, 881–892.
