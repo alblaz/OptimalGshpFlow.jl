@@ -54,7 +54,7 @@ println("superheat zone  ", round(100 * (1 - x.xs), digits = 1), " % of the area
         round(Int, x.Qsup), " W")
 ```
 
-The superheat zone transfers 2 % of the heat but needs 12 % of the area.
+The superheat zone transfers 2 % of the heat but needs 11 % of the area.
 
 ## What superheat costs
 

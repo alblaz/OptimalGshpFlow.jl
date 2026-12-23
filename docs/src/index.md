@@ -13,8 +13,8 @@ component sizes, refrigerant charge, part load and on/off cycling.
 - **Dynamics:** a moving-boundary model of the closed cycle for start-up, cycling and hunting.
 
 !!! note "Under construction"
-    This site is being written. So far it has this page, a tutorial and the API reference; pages on the
-    models follow.
+    This site is being written. So far it has this page, a tutorial, the pages on the heat pump and the API
+    reference; pages on the borehole and the dynamics follow.
 
 ## Installation
 
@@ -38,11 +38,11 @@ antifreeze = "INCOMP::MEA-28%"                       # ethanol-water, CoolProp n
 brine = SecondaryFluid(range(258.15, 303.15, length = 40), antifreeze)
 water = SecondaryFluid(range(278.15, 343.15, length = 40), "Water")
 
-# size the heat exchangers: evaporating at 0 °C, condensing at 40 °C, water 30 → 35 °C
-ev = EvaporatorDesign(Q = 6000.0, Te = 273.15, Tc = 313.15,
+# size the heat exchangers: evaporating at 0 °C, condensing at 37 °C, water 30 → 35 °C
+ev = EvaporatorDesign(Q = 6000.0, Te = 273.15, Tc = 310.15,
                       refrigerant = "R290", secondaryfluid = brine)
-cd = CondenserDesign(Q = 7600.0, Tc = 313.15, Tw_in = 303.15, Tw_out = 308.15,
-                     secondaryfluid = water)
+cd = CondenserDesign(Q = 7500.0, Tc = 310.15, Tw_in = 303.15, Tw_out = 308.15,
+                     secondaryfluid = water, U = 1100.0)   # U: heat transfer [W/(m² K)]
 
 evaporator = Evaporator(
     refrigerant = r290, secondaryfluid = brine,
@@ -55,7 +55,7 @@ compressor = Compressor(refrigerant = r290, ηis = 0.7)
 condenser = Condenser(
     refrigerant = r290, secondaryfluid = water,
     plateheatexchanger = PlateHeatExchanger(A = cd.A, L = 0.5, W = 0.15),
-    Vs = cd.Vs, Qscale = 7600.0)
+    Vs = cd.Vs, Qscale = 7500.0)
 
 pipes = ((0.04, 0.0), (-0.04, 0.0))                  # positions in the borehole [m]
 borehole = BoreholeHX(
@@ -71,7 +71,7 @@ nothing # hide
 Give a first guess of the temperatures, solve, and read the result:
 
 ```@example first
-u0 = heatpump_guess(system; Te = 273.15, Tc = 313.15,
+u0 = heatpump_guess(system; Te = 273.15, Tc = 310.15,
                     T_cold = 275.0, T_warm = 278.0, Tw_out = 308.15)
 sol = solve(NonlinearProblem(system, u0), TrustRegion(); abstol = 1e-9)
 @assert NonlinearSolve.SciMLBase.successful_retcode(sol)  # hide
@@ -100,6 +100,7 @@ validity_issues(system, sol.u)
 ## Where to find what
 
 - The [tutorial](tutorials/optimal_flow.md) finds the brine flow with the best COP.
+- The pages on [the heat pump](heatpump/method.md) explain the model, component by component.
 - The [API reference](api/components.md) lists the components and functions.
 - The [`examples`](https://github.com/alblaz/OptimalGshpFlow.jl/tree/main/examples) folder has the
   studies: optimal brine flow, sizing, part load over a season, refrigerant charge, hunting.
