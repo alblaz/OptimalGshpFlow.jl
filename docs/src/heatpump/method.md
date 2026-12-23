@@ -117,7 +117,7 @@ list how much each effect changes the result, and when it matters.
 - **Each solution is checked.** `validity_issues` reports, for example, freezing brine, a zone that has almost
   vanished, or temperatures that nearly meet in a heat exchanger.
 - **Properties:** the thermodynamic properties agree with CoolProp, which uses the same equations of state, to
-  about 1 part in 10⁹.
+  about 1 part in 10⁹. See [where they come from](properties.md).
 - **Borehole:** the thermal resistances between the pipes and the wall are the same as those of the line-source
   method in pygfunction.
 - **Heat pump:** COPs are compared with those of certified heat pumps. At 0 °C brine and 30 °C water inlet, the

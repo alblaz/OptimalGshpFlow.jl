@@ -28,6 +28,7 @@ makedocs(
             "heatpump/compressor.md",
             "heatpump/condenser.md",
             "heatpump/valve_charge.md",
+            "heatpump/properties.md",
         ],
         "API reference" => [
             "api/components.md",
