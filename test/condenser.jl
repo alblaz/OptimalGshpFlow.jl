@@ -24,9 +24,9 @@
     @test all(getfield(ev_kw, k) == getfield(ev, k) for k in fieldnames(EvaporatorDesign))
     cond = Condenser(; refrigerant = r, secondaryfluid = water, plateheatexchanger = phx, Vs = d.Vs, Qscale = Q1)
     @test keys(unknowns(cond)) == (:Qd, :Qc, :xd, :Tw_m) && keys(ports(cond)) == (:Tw_in, :Tw_out, :m, :h_in, :pc, :h_out)
-    S = ComponentSystem((condenser = cond,); nodes = (Tw_in = (:condenser => :Tw_in,), Tw_out = (:condenser => :Tw_out,),
-            m = (:condenser => :m,), h_in = (:condenser => :h_in,), pc = (:condenser => :pc,), h_out = (:condenser => :h_out,)),
-            fixed = (Tw_in = 303.15, m = m, h_in = h_in))
+    S_nodes = (Tw_in = (:condenser => :Tw_in,), Tw_out = (:condenser => :Tw_out,), m = (:condenser => :m,),
+               h_in = (:condenser => :h_in,), pc = (:condenser => :pc,), h_out = (:condenser => :h_out,))
+    S = ComponentSystem((condenser = cond,); nodes = S_nodes, fixed = (Tw_in = 303.15, m = m, h_in = h_in))
     u0 = initial_guess(S; condenser = (Qd = 0.15Q1, Qc = 0.85Q1, Tw_m = 307.),
                        nodes = (Tw_out = 308.15, pc = pc0, h_out = h_bubble(r, pc0)))
     # shared-tag Newton (a NonlinearProblem compiles NonlinearSolve again for this system: +4 s)
@@ -50,6 +50,15 @@
     @test Δpw == pressure_drop_evap(d.Vs, phx, water, (pv.Tw_in + pv.Tw_out) / 2)
     @test 1e4 < Δpw < 3e4                                            # 8 plates, hard (≈ 17.5 kPa)
     @test pumping_power(cond, pv, 0.3) ≈ Δpw * d.Vs / 0.3
+    # the default U sizes a condenser that reaches its design point: condensing at 37 °C, 2 K above the
+    # leaving water, solved within 0.5 K (same types: nothing recompiled)
+    dd = CondenserDesign(; Q = Q1, Tc = 310.15, Tw_in = 303.15, Tw_out = 308.15, secondaryfluid = water)
+    phxd = PlateHeatExchanger(dd.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
+    condd = Condenser(; refrigerant = r, secondaryfluid = water, plateheatexchanger = phxd, Vs = dd.Vs, Qscale = Q1)
+    Sd = ComponentSystem((condenser = condd,); nodes = S_nodes, fixed = (Tw_in = 303.15, m = m, h_in = h_in))
+    ud, itd = newton_solve((du, u) -> OptimalGshpFlow.residual!(du, u, Sd), u0; tol = 1e-11)
+    @test itd > 0 && isempty(validity_issues(Sd, ud))
+    @test T_dew(r, port_values(Sd, ud, :condenser).pc) ≈ 310.15 atol = 0.5
     # pinch at the refrigerant outlet when the water comes in at the bubble temperature
     @test any(i -> occursin("refrigerant outlet", i.message), validity(cond, x, merge(pv, (Tw_in = z.Tb,))))
 end
