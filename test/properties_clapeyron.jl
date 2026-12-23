@@ -62,6 +62,15 @@ end
     @test_throws ArgumentError ClapeyronRefrigerant(["R32", "R1234yf"]; mass_fractions = [0.5, 0.5], transport = CoolPropTransport())
 end
 
+# U5: a pure fluid with EntropyScaling had no surface tension (needed by the evaporator pressure drop
+# and the charge model), and R1270 could not be built (its EntropyScaling name has no fluid file)
+@testset "pure refrigerants with EntropyScaling transport" begin
+    r = ClapeyronRefrigerant("R290"; transport = EntropyScalingTransport())
+    @test surface_tension(r, 4.7e5) ≈ PropsSI("I", "P", 4.7e5, "Q", 0, "R290") rtol = 1e-12
+    r = ClapeyronRefrigerant("R1270"; transport = EntropyScalingTransport())
+    @test μ_bubble(r, 6e5) ≈ PropsSI("V", "P", 6e5, "Q", 0, "R1270") rtol = 0.10
+end
+
 @testset "ClapeyronRefrigerant automatic differentiation" begin
     r  = ClapeyronRefrigerant("R290"; transport = EntropyScalingTransport())
     rc = ClapeyronRefrigerant("R290")       # CoolProp transport

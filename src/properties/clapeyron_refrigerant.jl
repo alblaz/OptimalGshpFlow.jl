@@ -23,9 +23,13 @@ How viscosity and thermal conductivity are computed for a [`ClapeyronRefrigerant
 - `CoolPropTransport()` (default for pure fluids): CoolProp reference correlations. Pure fluids
   only. Derivatives for AD are computed by central finite differences.
 - `EntropyScalingTransport()` (default for mixtures): EntropyScaling.jl `RefpropRES` model. Works
-  for mixtures and with automatic differentiation. Accuracy vs CoolProp (pure fluids, vapour,
-  reduced pressure 0.02–0.7): viscosity within ≈ 5–14 %, thermal conductivity within ≈ 6–17 %
-  (R290: +17 %); liquid within ≈ 4 %.
+  for mixtures and with automatic differentiation. Largest deviations from CoolProp for pure fluids at
+  saturation, −20 to 60 °C (R290, R600, R600a, R744, R134a, R32, R1234yf, R1234ze(E), R152a): vapour
+  viscosity 12 %, vapour conductivity 18 % (R290), liquid 8 %.
+  **Ammonia (R717) vapour is much worse: viscosity +21 %, conductivity +48 %**, already at zero density:
+  the model's Lennard-Jones parameters were fitted with another collision integral, and its formula for the
+  internal energy does not hold for a strongly polar molecule. CoolProp agrees there with the reference
+  correlations of Monogenidou et al. (2018); keep `CoolPropTransport()` for ammonia.
 """
 abstract type TransportBackend end
 struct EntropyScalingTransport <: TransportBackend end
@@ -129,7 +133,8 @@ function _clapeyron_refrigerant(comps::Vector{String}, transport::TransportBacke
     Tc, pc, _ = n == 1 ? Clapeyron.crit_pure(eos) : Clapeyron.crit_mix(eos, z)
 
     transport_model = if transport isa EntropyScalingTransport
-        EntropyScaling.RefpropRES([get(ENTROPYSCALING_NAMES, c, c) for c in comps])
+        # with the equation of state loaded above: not loaded twice, nor looked up by EntropyScaling's name
+        EntropyScaling.RefpropRES([get(ENTROPYSCALING_NAMES, c, c) for c in comps], eos)
     else
         n == 1 || throw(ArgumentError("CoolPropTransport supports pure fluids only"))
         CoolPropState(comps[1])
@@ -393,15 +398,14 @@ _transport_bubble(r::ClapeyronRefrigerant{<:Any, CoolPropTransport}, prop, p) =
 
 _coolprop_key(prop) = prop === :viscosity ? COOLPROP_V : COOLPROP_L
 
-# surface tension: CoolProp (pure fluids with CoolProp transport); mixtures: mole-fraction average
+# surface tension: CoolProp for pure fluids, with either transport backend; mixtures: mole-fraction average
 # of the pure components at the bubble temperature (neither Clapeyron nor CoolProp has a mixture
 # surface tension). An approximation: 7–10 % above measured R32 + R1234yf data (Khordad 2018,
 # Table 15; real blends lie below the linear average); the two-phase pressure drop (Amalfi)
 # depends on σ^0.22 only (≈ +2 % in Δp).
 function surface_tension(r::ClapeyronRefrigerant, p)
     ispure(r) || return _surface_tension_mixture(r, p)
-    cs = r.transport_model
-    cs isa CoolPropState || throw(ArgumentError("surface_tension needs a pure fluid with CoolPropTransport"))
+    cs = r.transport_model isa CoolPropState ? r.transport_model : _pure_coolprop_state(r.components[1])
     return _coolprop(cs, COOLPROP_PQ, COOLPROP_I, p, 0.0, 1e-6, 0.0)
 end
 
@@ -414,7 +418,7 @@ function _surface_tension_mixture(r::ClapeyronRefrigerant, p)
     return σ
 end
 
-# cached CoolProp states of pure fluids (components of mixtures), created on first use
+# cached CoolProp states of pure fluids (components of mixtures, pure fluids with EntropyScaling), created on first use
 const _PURE_COOLPROP_STATES = Dict{String, CoolPropState}()
 const _PURE_COOLPROP_LOCK = ReentrantLock()
 _pure_coolprop_state(name::String) =

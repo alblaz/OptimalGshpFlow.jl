@@ -76,6 +76,32 @@ To see how good entropy scaling is, it can be compared with CoolProp for pure re
 For the heat pump of the home page, entropy scaling instead of CoolProp changes the COP by 0.2 %, although the conductivity of
 the gas is 13 to 18 % too high. Only a small part of the heat passes through the gas zones. For ammonia, keep CoolProp.
 
+### Which one is right for ammonia
+
+The comparison above takes CoolProp as correct. For ammonia this can be checked with the newer correlations of
+Monogenidou et al. [5, 6]. They are fitted to a wider set of measurements, which includes those behind the formulas in CoolProp. For the
+saturated gas at 27 °C:
+
+| | Viscosity | Conductivity |
+|:---|:---|:---|
+| Monogenidou et al. (2018) | 9.92 µPa s | 28.1 mW/(m K) |
+| CoolProp | 9.89 µPa s | 26.4 mW/(m K) |
+| Entropy scaling | 11.78 µPa s | 38.1 mW/(m K) |
+
+CoolProp is within 6 % of the newer values, whose uncertainty is up to 5 % for the viscosity and 6.8 % for the conductivity. Entropy scaling is
+19 and 35 % too high.
+
+The entropy is not the cause. The error is there already in a very thin gas, where the model uses the kinetic theory of gases:
+
+- **The size of the molecule.** The model describes the molecule by a size and an energy. The values used for ammonia were fitted together with
+  a special formula for the collisions between molecules [6], but the model combines them with the standard formula. This makes the
+  viscosity about 18 % too high, and the conductivity with it.
+- **The rotation of the molecule.** Part of the heat in a gas is carried by the rotation and vibration of the molecules. The model uses the same simple
+  formula for every fluid. For ammonia it gives a conductivity 21 % too high even with the right viscosity. Strongly polar gases, such as
+  ammonia and water vapour, are known to conduct less heat than their viscosity suggests [7].
+
+For propane the thin gas is right within about 4 %. There the error comes from the part that depends on the entropy.
+
 ## The splines
 
 A spline is a smooth curve through a set of known points. [`Refrigerant`](@ref) calls CoolProp once for every point when it is created,
@@ -206,3 +232,8 @@ the equation of state itself, which is the same in both.
    Engineering Chemistry Research 60, 13052–13070.
 4. Yang et al. (2022), *Linking viscosity to equations of state using residual entropy scaling theory*, International Journal of
    Thermophysics 43, 183.
+5. Monogenidou, Assael, Huber (2018), *Reference correlation for the thermal conductivity of ammonia from the triple-point temperature to
+   680 K and pressures up to 80 MPa*, Journal of Physical and Chemical Reference Data 47, 043101.
+6. Monogenidou, Assael, Huber (2018), *Reference correlation for the viscosity of ammonia from the triple point to 725 K and up to 50 MPa*,
+   Journal of Physical and Chemical Reference Data 47, 023102.
+7. Mason, Monchick (1962), *Heat conductivity of polyatomic and polar gases*, Journal of Chemical Physics 36, 1622–1639.
