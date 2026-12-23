@@ -108,6 +108,8 @@ end
   - `pcrit`: critical pressure
   - `pr_min`: minimum reduced pressure of the sampling; `M`: molar mass [kg/mol]
   - `pmin`, `pmax`: sampled pressure range [Pa] (the [`pressure_bounds`](@ref))
+  - `ΔTmax`: end of the sampled superheat range [K]; hotter gas is calculated with CoolProp at each call
+  - `Tmax`: highest temperature [K] at which CoolProp is called
 
 """
 struct Refrigerant{SV <: RefrigerantSaturatedVapor, SH <: RefrigerantSuperHeatedVapor} <: AbstractRefrigerant
@@ -119,6 +121,8 @@ struct Refrigerant{SV <: RefrigerantSaturatedVapor, SH <: RefrigerantSuperHeated
     M::Float64
     pmin::Float64    # sampled pressure range [Pa], see log10p_grid
     pmax::Float64
+    ΔTmax::Float64   # end of the superheat table [K]: CoolProp beyond it, see _superheated
+    Tmax::Float64    # highest temperature of the CoolProp calls [K]
     coolprop::CoolPropState   # cached CoolProp state (compressor, saturation pressures)
 end
 
@@ -136,7 +140,8 @@ Arguments
 Keyword arguments
 =================
 
-- `superheating_range = 0:1.:40``: range of temperatures used to generate the interpolants
+- `superheating_range = 0:1.:40`: superheat [K] of the sample points, from 0. Hotter gas (e.g. at the
+  compressor outlet) is not extrapolated: CoolProp is called directly, ≈ 5 µs instead of 0.03 µs.
 - `ns=100`: number of points used on the log10 pressure axis used 
 - `pr_min = 1e-2`: minimum reduced pressure p/pcrit used for generating the interpolants
   (clamped to just above the triple point pressure). Some fluids need a larger value because
@@ -158,6 +163,10 @@ function Refrigerant(refrigerant_name; superheating_range = 0:1.:40., ns = 100, 
     M,
     first(ps),
     last(ps),
+    Float64(last(superheating_range)),
+    # above the range of the equation of state CoolProp extrapolates, and its transport models can fail
+    # (R32: at 1.44 Tmax); only a solver iterate gets there
+    1.25 * PropsSI("Tmax", refrigerant_name),
     CoolPropState(refrigerant_name))
 end
 
@@ -296,8 +305,8 @@ end
 ##################################################
 
 # The spline backend covers saturated and superheated vapour of a pure fluid only.
-# Properties are interpolated in log10(p) (and in the superheat ΔT); outside the sampled range
-# the splines extrapolate flat.
+# Properties are interpolated in log10(p) (and in the superheat ΔT); outside the sampled pressures
+# the splines extrapolate flat, beyond the sampled superheat CoolProp is called.
 
 # the sampled range: outside it the splines extrapolate flat (zero derivative in p)
 pressure_bounds(r::Refrigerant) = (r.pmin, r.pmax)
@@ -311,14 +320,21 @@ cp_dew(r::Refrigerant, p) = r.saturated_vapor.cp(log10(p))
 μ_dew(r::Refrigerant, p)  = r.saturated_vapor.μ(log10(p))
 λ_dew(r::Refrigerant, p)  = r.saturated_vapor.λ(log10(p))
 
-h_superheated(r::Refrigerant, p, ΔT)  = r.superheated_vapor.h(log10(p), ΔT)
-s_superheated(r::Refrigerant, p, ΔT)  = r.superheated_vapor.s(log10(p), ΔT)
-ρ_superheated(r::Refrigerant, p, ΔT)  = r.superheated_vapor.ρ(log10(p), ΔT)
-cp_superheated(r::Refrigerant, p, ΔT) = r.superheated_vapor.cp(log10(p), ΔT)
-μ_superheated(r::Refrigerant, p, ΔT)  = r.superheated_vapor.μ(log10(p), ΔT)
-λ_superheated(r::Refrigerant, p, ΔT)  = r.superheated_vapor.λ(log10(p), ΔT)
+# Superheated vapour: the spline inside the table, CoolProp (cached state) beyond its end. The needed
+# superheat is known only during the solution, so the table is neither guessed larger nor resampled.
+# The two agree at the end of the table to ≈ 1e-10 (relative).
+function _superheated(r::Refrigerant, spline, key, p, ΔT)
+    ΔT > r.ΔTmax || return spline(log10(p), ΔT)
+    return _coolprop(r.coolprop, COOLPROP_PT, key, p, min(T_dew(r, p) + ΔT, r.Tmax), 1e-6, 1e-4, "phase_gas")
+end
+h_superheated(r::Refrigerant, p, ΔT)  = _superheated(r, r.superheated_vapor.h, COOLPROP_H, p, ΔT)
+s_superheated(r::Refrigerant, p, ΔT)  = _superheated(r, r.superheated_vapor.s, COOLPROP_S, p, ΔT)
+ρ_superheated(r::Refrigerant, p, ΔT)  = _superheated(r, r.superheated_vapor.ρ, COOLPROP_D, p, ΔT)
+cp_superheated(r::Refrigerant, p, ΔT) = _superheated(r, r.superheated_vapor.cp, COOLPROP_C, p, ΔT)
+μ_superheated(r::Refrigerant, p, ΔT)  = _superheated(r, r.superheated_vapor.μ, COOLPROP_V, p, ΔT)
+λ_superheated(r::Refrigerant, p, ΔT)  = _superheated(r, r.superheated_vapor.λ, COOLPROP_L, p, ΔT)
 
-# (p, T) access: vapour only, T at or above the dew point (within the sampled superheat range)
+# (p, T) access: vapour only, T at or above the dew point
 function _spline_superheat(r::Refrigerant, p, T, phase)
     phase === :liquid && throw(ArgumentError("the spline Refrigerant has no liquid-phase properties"))
     return T - T_dew(r, p)
