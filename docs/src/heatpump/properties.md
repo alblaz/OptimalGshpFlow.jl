@@ -15,7 +15,7 @@ include(joinpath(pkgdir(OptimalGshpFlow), "docs", "homepage_system.jl"))
 | **How** | solves the equation of state at each call | reads the gas from splines, made once from CoolProp |
 | **Choose it for** | everything, unless speed is a problem | studies with very many solutions of one pure refrigerant |
 | **Blends** | yes | no |
-| **Range** | from the triple point to the critical point | the range of the splines |
+| **Range** | from the triple point to the critical point | 1 to 95 % of the critical pressure |
 
 The home page uses `ClapeyronRefrigerant`. The model asks for properties by name, such as `T_dew(refrigerant, p)`, and does not depend on
 the option behind them:
@@ -166,10 +166,10 @@ For propane the error stays below 0.03 % up to 80 °C. For carbon dioxide, whose
 
 ### Limits of the splines
 
-- **Outside the table the values stay constant.** Nothing stops with an error, but the result is wrong. The hot gas from the
-  compressor must be less than 40 K above the condensing temperature. This holds for propane in normal operation. It does not for ammonia:
-  between 0 and 37 °C its hot gas is at 122 °C, and the splines give 278 °C. Use `ClapeyronRefrigerant` for ammonia, or
-  a larger `superheating_range`.
+- **Pressure:** the solution must stay between 1 % and 95 % of the critical pressure. Outside, the values stay constant and are wrong.
+- **Superheat:** the hot gas from the compressor can be more than 40 K above the condensing temperature. For ammonia between 0 and 37 °C it is
+  85 K above, at 122 °C. How hot it gets is known only during the solution, so the table is not made larger in advance. Beyond 40 K,
+  CoolProp is called directly. This takes about 5 µs per value, and the two agree at 40 K to better than 1 part in 10⁹.
 - **Gas only.** Properties of the liquid still come from CoolProp, at each call.
 - **Pure refrigerants only.**
 
