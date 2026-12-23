@@ -106,3 +106,20 @@ end
         @test pmin ≥ pr_min * r.pcrit
     end
 end
+
+# U3: the superheat table ends at 40 K; beyond it the splines extrapolated flat without a warning, so
+# hot compressor gas (ammonia: ≈ 85 K above condensation at 37 °C) got a far too high temperature.
+@testset "superheat beyond the table" begin
+    r, p = SPL_R290, 12.8e5
+    T = T_dew(r, p) + 60.0
+    h = PropsSI("H", "P", p, "T", T, "R290")
+    @test vapour_T_ph(r, p, h) ≈ T atol = 1e-3
+    for (f, key) in ((h_superheated, "H"), (ρ_superheated, "D"), (cp_superheated, "C"), (μ_superheated, "V"),
+                     (λ_superheated, "CONDUCTIVITY"), (s_superheated, "S"))
+        @test isapprox(f(r, p, 60.0), PropsSI(key, "P", p, "T", T, "R290"); rtol = 1e-6)
+        @test isapprox(f(r, p, 40.0 + 1e-9), f(r, p, 40.0); rtol = 1e-8)       # no jump at the end of the table
+    end
+    # derivatives, and a finite value for a wild solver iterate
+    @test isapprox(dderivative(ΔT -> h_superheated(r, p, ΔT), 60.0), cp_superheated(r, p, 60.0); rtol = 1e-4)
+    @test isfinite(h_superheated(r, p, 5000.0)) && isnan(h_superheated(r, p, NaN))
+end
