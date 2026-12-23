@@ -128,8 +128,18 @@ fig # hide
 The light grey area is the desuperheating zone, the dark grey area the subcooling zone. The refrigerant flows from left to right, the
 water from right to left.
 
-In this machine the COP rises up to about 8 K of subcooling and then falls. Most of the gain comes with the first 5 K. The best value
-depends on the size of the condenser and on the temperature of the water: the liquid cannot get colder than the incoming water.
+In this machine the COP is highest at about 8 K, but the top is flat: anywhere between 5 and 10 K it is within 0.3 % of the best
+value. The best subcooling is not a fixed number. With the same model it moves to:
+
+| Change | Best subcooling |
+|:---|:---|
+| Condenser three times as large | 6 K |
+| Scroll compressor instead of constant efficiency | 7 K |
+| Water inlet at 22 °C instead of 30 °C | 5 K |
+| Water inlet at 45 °C instead of 30 °C | 12 K |
+
+For comparison, 5 to 7 K is given as the best range by D'Ignazi et al. [1], who refer to work on a propane water-to-water heat pump.
+About 5 K is therefore a reasonable choice when the real value is not known.
 
 ## What matters
 
@@ -151,3 +161,8 @@ The temperature of the heating water matters far more than anything inside the c
 - uneven distribution of the refrigerant between the channels
 - air or other gases that do not condense
 - heat lost to the room
+
+## References
+
+1. D'Ignazi, Molinaroli, Bongiorno (2024), *Experimental study of the performance of a water-to-water heat pump equipped with a
+   liquid receiver with different charge levels*, International Journal of Refrigeration 168, 688–695.
