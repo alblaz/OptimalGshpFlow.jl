@@ -324,7 +324,7 @@ cp_dew(r::Refrigerant, p) = r.saturated_vapor.cp(log10(p))
 # superheat is known only during the solution, so the table is neither guessed larger nor resampled.
 # The two agree at the end of the table to ≈ 1e-10 (relative).
 function _superheated(r::Refrigerant, spline, key, p, ΔT)
-    ΔT > r.ΔTmax || return spline(log10(p), ΔT)
+    ΔT <= r.ΔTmax && return spline(log10(p), ΔT)       # NaN (a failed solver iterate) goes on: result NaN
     return _coolprop(r.coolprop, COOLPROP_PT, key, p, min(T_dew(r, p) + ΔT, r.Tmax), 1e-6, 1e-4, "phase_gas")
 end
 h_superheated(r::Refrigerant, p, ΔT)  = _superheated(r, r.superheated_vapor.h, COOLPROP_H, p, ΔT)
