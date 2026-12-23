@@ -6,7 +6,7 @@
     r = SPL_R290
     water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
     m, h_in, Q1 = 0.0221, 6.532e5, 7641.0
-    d = condenser_design(Q1, 313.15, 303.15, 308.15, water)
+    d = condenser_design(Q1, 313.15, 303.15, 308.15, water; U = 2000.)
     phx = PlateHeatExchanger(d.A, 0.5, 0.15; b = 0.002, ϕ = 1.189, β = 60.)
     dc = DynamicCondenser(refrigerant = r, secondaryfluid = water, plateheatexchanger = phx, Vs = d.Vs,
                           G_void = OG.channel_mass_flux(phx, m))

@@ -11,7 +11,7 @@
     brine = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), "INCOMP::MEA-28%")
     water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
     ev = EvaporatorDesign(6000., 273., 273 + 40, "R290", "INCOMP::MEA-28%"; U = 2000., ΔTs = 3., ΔT_l = 1.5)
-    cd = condenser_design(7641.0, 313.15, 303.15, 308.15, water)
+    cd = condenser_design(7641.0, 313.15, 303.15, 308.15, water; U = 2000.)
     evap = Evaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = PlateHeatExchanger(ev.A, 0.5, 0.15),
                       hei = nothing, hei_nominal = ev.hei, Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
     @test keys(ports(evap)) == (:Ts_in, :Ts_out, :hei, :p_suc, :T_suc, :m)
@@ -170,7 +170,7 @@ end
     brine = SecondaryFluid(range(-15. + 273.15, 30 + 273.15, length = 40), "INCOMP::MEA-28%")
     water = SecondaryFluid(range(273.15 + 5, 273.15 + 70, length = 40), "Water")
     ev = EvaporatorDesign(6000., 273., 273 + 40, "R290", "INCOMP::MEA-28%"; U = 2000., ΔTs = 3., ΔT_l = 1.5)
-    cd = condenser_design(7641.0, 313.15, 303.15, 308.15, water)
+    cd = condenser_design(7641.0, 313.15, 303.15, 308.15, water; U = 2000.)
     evap = Evaporator(refrigerant = r, secondaryfluid = brine, plateheatexchanger = PlateHeatExchanger(ev.A, 0.5, 0.15),
                       hei = nothing, hei_nominal = ev.hei, Vs = ev.Vs, Vref = ev.Vref, ΔTsup = 3.5)
     comp = Compressor(refrigerant = r, model = ScrollCompressor(Vs = ev.Vref / 0.96))
