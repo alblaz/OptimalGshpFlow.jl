@@ -61,8 +61,8 @@ println("refrigerant     ", celsius(T_dis), " °C in, condenses at ",
 println("water           ", celsius(303.15), " °C in, ", celsius(n.Tw_out), " °C out")
 ```
 
-The refrigerant condenses about 8 K above the temperature of the leaving water. A larger condenser would bring the two closer, and the
-compressor would have less work.
+The refrigerant condenses 2 K above the temperature of the leaving water, as the condenser was designed for. A smaller condenser needs a larger
+difference: with half the area the refrigerant condenses 3 K higher, and the compressor has more work.
 
 ## What subcooling does
 
@@ -78,15 +78,15 @@ To see which one wins, the heat pump is solved with different values:
 function solve_subcooling(ΔTsub)
     cond = Condenser(refrigerant = r290, secondaryfluid = water,
         plateheatexchanger = PlateHeatExchanger(A = cd.A, L = 0.5, W = 0.15),
-        Vs = cd.Vs, Qscale = 7600.0, ΔTsub = ΔTsub)
+        Vs = cd.Vs, Qscale = 7500.0, ΔTsub = ΔTsub)
     s = heatpump_cycle(; evaporator, compressor, condenser = cond, borehole,
                        Tb = 281.15, Tw_in = 303.15)
-    guess = heatpump_guess(s; Te = 273.15, Tc = 313.15, T_cold = 275.0,
+    guess = heatpump_guess(s; Te = 273.15, Tc = 310.15, T_cold = 275.0,
                            T_warm = 278.0, Tw_out = 308.15)
     return s, solve(NonlinearProblem(s, guess), TrustRegion(); abstol = 1e-9).u
 end
 
-for ΔTsub in (0.0, 2.0, 5.0, 8.0, 11.0)
+for ΔTsub in (0.0, 2.0, 4.0, 6.0, 8.0, 10.0)
     s, u = solve_subcooling(ΔTsub)
     @assert isempty(validity_issues(s, u))  # hide
     y = physical(s, u)
@@ -102,10 +102,10 @@ end
 ```@setup condenser
 using CairoMakie
 fig = Figure(size = (760, 380))
-axes = map(enumerate((0.0, 8.0))) do (i, ΔTsub)
+axes = map(enumerate((0.0, 6.0))) do (i, ΔTsub)
     s, u = solve_subcooling(ΔTsub)
     prof = condenser_profiles(s.components.condenser, physical(s, u).condenser, port_values(s, u, :condenser))
-    ax = Axis(fig[1, i], title = i == 1 ? "no subcooling" : "subcooling 8 K", xlabel = "share of the plate area",
+    ax = Axis(fig[1, i], title = i == 1 ? "no subcooling" : "subcooling 6 K", xlabel = "share of the plate area",
               xticks = ([0, 0.25, 0.5, 0.75, 1], ["0", "0.25", "0.5", "0.75", "1"]),
               ylabel = i == 1 ? "temperature [°C]" : "")
     vspan!(ax, 0, prof.xd, color = (:gray, 0.15))
@@ -128,20 +128,20 @@ fig # hide
 The light grey area is the desuperheating zone, the dark grey area the subcooling zone. The refrigerant flows from left to right, the
 water from right to left.
 
-In this machine the COP is highest at about 8 K, but the top is flat: anywhere between 5 and 10 K it is within 0.3 % of the best
-value. The best subcooling depends mostly on the size of the condenser. The one of the home page is small, and the refrigerant condenses
-13 K above the incoming water. With larger ones, the same model gives:
+In this machine the COP is highest at about 6 K, but the top is flat: anywhere between 4 and 7 K it is within 0.3 % of the best
+value. The best subcooling depends mostly on the size of the condenser. With other sizes, the same model gives:
 
 | Condenser area | Condensing temperature above the incoming water, without subcooling | Best subcooling |
 |:---|:---|:---|
-| as on the home page | 12.9 K | 8 K |
-| 2 times as large | 9.4 K | 7 K |
-| 3 times as large | 7.6 K | 6 K |
-| 4 times as large | 6.6 K | 5.5 K |
+| 0.3 times | 13.0 K | 8 K |
+| 0.5 times | 10.5 K | 7 K |
+| as on the home page | 7.1 K | 6 K |
+| 1.5 times | 6.0 K | 5.5 K |
 
 Corberán et al. [1] found the best COP at 5 to 7 K for a 16 kW propane heat pump, with a model checked against
-measurements. As a rule of thumb, they give 1 K less than the temperature difference in the second column. The condensers of three and
-four times the area agree with both. If the real subcooling is not known, 5 K is a reasonable choice.
+measurements. As a rule of thumb, they give 1 K less than the temperature difference in the second column. For the heat pump of the home page
+this is 6 K, as calculated here; for a much too small condenser the rule gives too much. If the real subcooling is not known, 5 K is
+a reasonable choice.
 
 ## What matters
 

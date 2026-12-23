@@ -23,14 +23,15 @@ const water = SecondaryFluid(range(278.15, 343.15, length = 40), "Water")
 
 const ev = EvaporatorDesign(
     Q = 6000.0,                                      # heat taken from the brine [W]
-    Te = 273.15, Tc = 313.15,                        # evaporating, condensing temperature [K]
+    Te = 273.15, Tc = 310.15,                        # evaporating, condensing temperature [K]
     ΔTs = 3.0,                                       # cooling of the brine [K]
     refrigerant = "R290", secondaryfluid = brine)
 
 const cd = CondenserDesign(
-    Q = 7600.0,                                      # heat given to the water [W]
-    Tc = 313.15,                                     # condensing temperature [K]
+    Q = 7500.0,                                      # heat given to the water [W]
+    Tc = 310.15,                                     # condensing temperature [K]
     Tw_in = 303.15, Tw_out = 308.15,                 # water inlet, outlet temperature [K]
+    U = 1100.0,                                      # heat transfer coefficient [W/(m² K)]
     secondaryfluid = water)
 
 const collector = SingleUPipeBorehole(
@@ -55,7 +56,7 @@ function heat_pump(flow; Tb)
     condenser = Condenser(
         refrigerant = r290, secondaryfluid = water,
         plateheatexchanger = PlateHeatExchanger(A = cd.A, L = 0.5, W = 0.15),
-        Vs = cd.Vs, Qscale = 7600.0)
+        Vs = cd.Vs, Qscale = 7500.0)
     borehole = BoreholeHX(borehole = collector, secondaryfluid = brine,
                           Vs = Vs, λground = 3.0)
     return heatpump_cycle(; evaporator, compressor, condenser, borehole,
@@ -99,7 +100,7 @@ const flows = 0.3:0.025:1.5                          # × the design flow
 
 function sweep(Tb)
     build(flow) = heat_pump(flow; Tb)
-    guess = heatpump_guess(build(first(flows)); Te = Tb - 10, Tc = 313.15,
+    guess = heatpump_guess(build(first(flows)); Te = Tb - 10, Tc = 310.15,
                            T_cold = Tb - 7, T_warm = Tb - 3, Tw_out = 308.15)
     points = continuation(build, flows, guess, TrustRegion(); abstol = 1e-9)
     return [(; flow = p.λ, performance(build(p.λ), p.u)...) for p in points]
@@ -177,7 +178,7 @@ for (Tb, rows) in cases
     scatter!(ax, [best(rows).flow], [best(rows).COP], color = :black)
 end
 axislegend(ax, "borehole wall", position = :rt)
-ylims!(ax, 3.3, 4.4)
+ylims!(ax, 3.7, 5.3)
 fig
 ```
 

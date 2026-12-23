@@ -35,14 +35,14 @@ function solve_valve(model, Tb)
     valve = ExpansionValve(refrigerant = r290, model = model)
     s = heatpump_cycle(; evaporator, compressor, condenser, borehole, valve,
                        Tb = Tb, Tw_in = 303.15)
-    guess = heatpump_guess(s; Te = 273.15, Tc = 313.15, T_cold = 275.0,
+    guess = heatpump_guess(s; Te = 273.15, Tc = 310.15, T_cold = 275.0,
                            T_warm = 278.0, Tw_out = 308.15)
     return s, solve(NonlinearProblem(s, guess), TrustRegion(); abstol = 1e-9).u
 end
 
-# both sized for 6 kW, evaporating at 0 °C and condensing at 40 °C
-electronic = ElectronicValve(r290, 6000.0, 273.15, 313.15)
-thermostatic = ThermostaticValve(r290, 6000.0, 273.15, 313.15; SS = 2.0, OS = 3.0)
+# both sized for 6 kW, evaporating at 0 °C and condensing at 37 °C
+electronic = ElectronicValve(r290, 6000.0, 273.15, 310.15)
+thermostatic = ThermostaticValve(r290, 6000.0, 273.15, 310.15; SS = 2.0, OS = 3.0)
 
 for (name, model) in (("electronic  ", electronic), ("thermostatic", thermostatic))
     for Tb in (281.15, 275.15)
@@ -80,12 +80,12 @@ function solve_charge(M)
     charge = ChargeBalance(refrigerant = r290, M = M)
     s = heatpump_cycle(; evaporator, compressor, condenser, borehole, charge,
                        Tb = 281.15, Tw_in = 303.15)
-    guess = heatpump_guess(s; Te = 273.15, Tc = 313.15, T_cold = 275.0,
+    guess = heatpump_guess(s; Te = 273.15, Tc = 310.15, T_cold = 275.0,
                            T_warm = 278.0, Tw_out = 308.15, ΔTsub = 5.0)
     return s, solve(NonlinearProblem(s, guess), TrustRegion(); abstol = 1e-9).u
 end
 
-s, u = solve_charge(0.314)
+s, u = solve_charge(0.430)
 c = refrigerant_charge(s, u)
 grams(m) = string(round(Int, 1000 * m), " g")
 println("evaporator       ", grams(c.evaporator.twophase + c.evaporator.superheat +
@@ -98,7 +98,7 @@ println("compressor, oil  ", grams(c.compressor.oil))
 println("subcooling       ", round(physical(s, u).condenser.y, digits = 1), " K")
 ```
 
-A third of the refrigerant is dissolved in the oil of the compressor. The model assumes 1 litre of oil with 10 % refrigerant, and
+A quarter of the refrigerant is dissolved in the oil of the compressor. The model assumes 1 litre of oil with 10 % refrigerant, and
 typical pipes. These values can be changed in the [`ChargeModel`](@ref).
 
 ## Too little and too much
@@ -106,7 +106,7 @@ typical pipes. These values can be changed in the [`ChargeModel`](@ref).
 ```@setup valve
 using CairoMakie
 function charge_curve(masses)
-    s, u = solve_charge(0.314)
+    s, u = solve_charge(0.40)
     points = map(masses) do M
         s = heatpump_cycle(; evaporator, compressor, condenser, borehole, Tb = 281.15, Tw_in = 303.15,
                            charge = ChargeBalance(refrigerant = r290, M = M))
@@ -120,7 +120,7 @@ function charge_curve(masses)
     end
     return points
 end
-points = vcat(reverse(charge_curve(0.31:-0.0025:0.22)), charge_curve(0.3125:0.0025:0.40))
+points = vcat(reverse(charge_curve(0.40:-0.0025:0.28)), charge_curve(0.4025:0.0025:0.52))
 M = [q.M for q in points]
 M0 = let i = findfirst(q -> q.sub > 0.2, points)      # charge where the subcooling starts
     M[i] - points[i].sub * (M[i + 1] - M[i]) / (points[i + 1].sub - points[i].sub)
@@ -129,12 +129,12 @@ fig = Figure(size = (720, 480))
 ax1 = Axis(fig[1, 1], ylabel = "COP")
 ax2 = Axis(fig[2, 1], xlabel = "refrigerant charge [g]", ylabel = "subcooling [K]")
 for ax in (ax1, ax2)
-    vspan!(ax, 215, M0, color = (:gray, 0.2))
-    xlims!(ax, 215, 405)
+    vspan!(ax, 275, M0, color = (:gray, 0.2))
+    xlims!(ax, 275, 525)
 end
 lines!(ax1, M, [q.cop for q in points], linewidth = 3)
 lines!(ax2, M, [q.sub for q in points], linewidth = 3)
-text!(ax1, 222, 4.25, text = "gas reaches the valve")
+text!(ax1, 282, 4.9, text = "gas reaches the valve")
 linkxaxes!(ax1, ax2)
 hidexdecorations!(ax1, grid = false)
 rowsize!(fig.layout, 1, Relative(0.58))
@@ -147,11 +147,12 @@ fig # hide
 - **Too little (grey area).** There is not enough refrigerant to condense all the gas, and some gas reaches the valve. Each kilogram gives less heat, and
   the COP falls faster and faster.
 - **Too much.** The liquid fills more and more of the condenser. The condensing temperature rises, and the COP falls more slowly.
-- **Best.** The COP is highest at about 330 g, but the top is flat: from 310 to 350 g the COP changes by less than 1 %.
+- **Best.** The COP is highest at about 445 g, but the top is flat: from 380 to 520 g it is within 1 % of the best value.
 
-In a 5 kW propane heat pump with plate heat exchangers and colder brine, Fernando [1] measured the best COP at 280 to 320 g. The total is similar, but it was divided
-differently: the condenser held more than here, 100 to 130 g, and the compressor less. The charge of a
-specific machine should therefore not be read from this model without a check.
+In a 5 kW propane heat pump with plate heat exchangers, Fernando [1] measured the best COP at 280 to 320 g. The evaporator held 70 to 80 g, as
+here. The condenser held 100 to 130 g, less than here, and so did the compressor. How much a machine holds depends on the size of its
+condenser and compressor, and the amount in the oil is only assumed here. The charge of a specific machine should therefore not be read from
+this model without a check.
 
 ## What matters
 
