@@ -57,8 +57,8 @@ Tsat = PropsSI("T", "P",  p, "Q", 1, "R134a")
 end
 
 # Refrigerant construction must work for common heat-pump refrigerants over the whole sampled
-# range (evaporator and condenser). A coarse grid with the same end points keeps this fast (a
-# full grid is ≈ 25 000 CoolProp calls per refrigerant); spline accuracy is tested below.
+# range (evaporator and condenser). A coarse grid with the same end points is enough here; spline
+# accuracy is tested below.
 const COARSE = (ns = 10, superheating_range = 0:10.:40.)
 
 @testset "Refrigerant construction" begin

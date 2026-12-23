@@ -150,8 +150,9 @@ Keyword arguments
   It must stay below 1: at the critical point cp, μ and λ diverge and the cubic spline rings.
 """
 function Refrigerant(refrigerant_name; superheating_range = 0:1.:40., ns = 100, pr_min = 1e-2, pr_max = 0.95)
-    saturated = refrigerant_twophaseregion(refrigerant_name, 1.; ns = ns, pr_min = pr_min, pr_max = pr_max)
-    superheated = refrigerant_superheated(refrigerant_name; superheating_range = superheating_range, ns = ns, pr_min = pr_min, pr_max = pr_max)
+    cs = CoolPropState(refrigerant_name)
+    saturated = refrigerant_twophaseregion(refrigerant_name, 1.; cs = cs, ns = ns, pr_min = pr_min, pr_max = pr_max)
+    superheated = refrigerant_superheated(refrigerant_name; cs = cs, superheating_range = superheating_range, ns = ns, pr_min = pr_min, pr_max = pr_max)
     pcrit = PropsSI.("Pcrit",  refrigerant_name) # critical pressure 
     M = PropsSI.("M",  refrigerant_name)
     _, ps = log10p_grid(refrigerant_name; ns = ns, pr_min = pr_min, pr_max = pr_max)
@@ -167,7 +168,7 @@ function Refrigerant(refrigerant_name; superheating_range = 0:1.:40., ns = 100, 
     # above the range of the equation of state CoolProp extrapolates, and its transport models can fail
     # (R32: at 1.44 Tmax); only a solver iterate gets there
     1.25 * PropsSI("Tmax", refrigerant_name),
-    CoolPropState(refrigerant_name))
+    cs)
 end
 
 """
@@ -208,26 +209,16 @@ spl_sat.μ(log10(p))  #  viscosity
 spl_sat.λ(log10(p))  #  conductivity
 ```
 """
-function refrigerant_twophaseregion(refrigerant, x; ns = 100, pr_min = 1e-2, pr_max = 0.95)
-    # sample points from the p-h Diagram
+function refrigerant_twophaseregion(refrigerant, x; cs = CoolPropState(refrigerant), ns = 100, pr_min = 1e-2, pr_max = 0.95)
+    # sample points from the p-h Diagram: one CoolProp state per point gives all the properties
     log10ps, ps = log10p_grid(refrigerant; ns = ns, pr_min = pr_min, pr_max = pr_max)
-    h1 = map(p-> PropsSI.("H", "P",  p, "Q", x, refrigerant), ps)
-    ρ1 = map(p-> PropsSI.("D", "P",  p, "Q", x, refrigerant), ps)
-    T1 = map(p-> PropsSI.("T", "P",  p, "Q", x, refrigerant), ps)
-    cp1 = map(p-> PropsSI.("C", "P",  p, "Q", x, refrigerant), ps)
-    μ1 = map(p-> PropsSI.("V", "P",  p, "Q", x, refrigerant), ps)
-    λ1 = map(p-> PropsSI.("CONDUCTIVITY", "P",  p, "Q", x, refrigerant), ps)
-    s1 = map(p-> PropsSI.("S", "P",  p, "Q", x, refrigerant), ps)
-    spl_hsat = cubic_spline_interpolation(log10ps, h1, extrapolation_bc = Flat())
-    spl_Tref = cubic_spline_interpolation(log10ps, T1, extrapolation_bc = Flat())
-    spl_ρref = cubic_spline_interpolation(log10ps, ρ1, extrapolation_bc = Flat())
-    spl_cpref = cubic_spline_interpolation(log10ps, cp1, extrapolation_bc = Flat())
-    spl_μref = cubic_spline_interpolation(log10ps, μ1, extrapolation_bc = Flat())
-    spl_λref = cubic_spline_interpolation(log10ps, λ1, extrapolation_bc = Flat())
-    spl_sref = cubic_spline_interpolation(log10ps, s1, extrapolation_bc = Flat())
-
-    spl_sat = (h = spl_hsat, T = spl_Tref, ρ = spl_ρref, cp = spl_cpref, μ = spl_μref, λ=spl_λref, s = spl_sref)
-    return spl_sat
+    keys = (COOLPROP_H, COOLPROP_T, COOLPROP_D, COOLPROP_C, COOLPROP_V, COOLPROP_L, COOLPROP_S)
+    B = Matrix{Float64}(undef, ns, length(keys))
+    for (i, p) in enumerate(ps)
+        B[i, :] .= _coolprop_values(cs, COOLPROP_PQ, p, Float64(x), keys)
+    end
+    spl(k) = cubic_spline_interpolation(log10ps, B[:, k], extrapolation_bc = Flat())
+    return (h = spl(1), T = spl(2), ρ = spl(3), cp = spl(4), μ = spl(5), λ = spl(6), s = spl(7))
 end
 
 
@@ -251,53 +242,20 @@ spl.μ(log10(p), ΔTsup)  #  visccosity
 spl.λ(log10(p), ΔTsup)  #  conductivity
 ```
 """
-function refrigerant_superheated(refrigerant; superheating_range = 0:1.:40., ns = 100, pr_min = 1e-2, pr_max = 0.95)
+function refrigerant_superheated(refrigerant; cs = CoolPropState(refrigerant), superheating_range = 0:1.:40., ns = 100, pr_min = 1e-2, pr_max = 0.95)
     log10ps, ps = log10p_grid(refrigerant; ns = ns, pr_min = pr_min, pr_max = pr_max)
-
-    h1 = map(p-> PropsSI.("H", "P",  p, "Q", 1., refrigerant), ps)
-    T1 = map(p-> PropsSI.("T", "P",  p, "Q", 1., refrigerant), ps)
-    ρ1 = map(p-> PropsSI.("D", "P",  p, "Q", 1., refrigerant), ps)
-    μ1 = map(p-> PropsSI.("V", "P",  p, "Q", 1., refrigerant), ps)
-    λ1 = map(p-> PropsSI.("CONDUCTIVITY", "P",  p, "Q", 1., refrigerant), ps)
-    cp1 = map(p-> PropsSI.("C", "P",  p, "Q", 1., refrigerant), ps)
-    s1 = map(p-> PropsSI.("S", "P",  p, "Q", 1., refrigerant), ps)
-
-    C = [(p...,s) for p in zip(ps,T1), s in superheating_range]
-
-    B_H = similar(ps*superheating_range')
-    B_H[:,1] .= h1
-    B_H[:, 2:end] .= map(x-> PropsSI.("H", "P",  x[1], "T", x[2] + x[3], refrigerant), C[:,2:end] )
-
-    B_ρ = similar(B_H)
-    B_ρ[:,1] .= ρ1
-    B_ρ[:, 2:end] .= map(x-> PropsSI.("D", "P",  x[1], "T", x[2] + x[3], refrigerant), C[:,2:end] )
-
-    B_μ = similar(B_H)
-    B_μ[:,1] .= μ1
-    B_μ[:, 2:end] .= map(x-> PropsSI.("V", "P",  x[1], "T", x[2] + x[3], refrigerant), C[:,2:end])
-
-    B_cp = similar(B_H)
-    B_cp[:,1] .= cp1
-    B_cp[:, 2:end] .= map(x-> PropsSI.("C", "P",  x[1], "T", x[2] + x[3], refrigerant), C[:,2:end] )
-
-    B_λ = similar(B_H)
-    B_λ[:,1] .= λ1
-    B_λ[:, 2:end] .= map(x-> PropsSI.("CONDUCTIVITY", "P",  x[1], "T", x[2] + x[3], refrigerant), C[:,2:end] )
-
-    B_s = similar(B_H)
-    B_s[:,1] .= s1
-    B_s[:, 2:end] .= map(x-> PropsSI.("S", "P",  x[1], "T", x[2] + x[3], refrigerant), C[:,2:end] )
-
-    splpsΔT_H = cubic_spline_interpolation( (log10ps, superheating_range ) ,B_H, extrapolation_bc = Flat())
-    splpsΔT_ρ = cubic_spline_interpolation( (log10ps, superheating_range ) ,B_ρ, extrapolation_bc = Flat())
-    splpsΔT_μ = cubic_spline_interpolation( (log10ps, superheating_range ) ,B_μ, extrapolation_bc = Flat())
-    splpsΔT_cp = cubic_spline_interpolation( (log10ps, superheating_range ) ,B_cp, extrapolation_bc = Flat())
-    splpsΔT_λ = cubic_spline_interpolation( (log10ps, superheating_range ) ,B_λ, extrapolation_bc = Flat())
-    splpsΔT_s = cubic_spline_interpolation( (log10ps, superheating_range ) ,B_s, extrapolation_bc = Flat())
-
-
-    spl = ( h =splpsΔT_H, ρ = splpsΔT_ρ,  cp = splpsΔT_cp,  μ=splpsΔT_μ, λ =  splpsΔT_λ, s =  splpsΔT_s  )
-    return spl
+    keys = (COOLPROP_H, COOLPROP_D, COOLPROP_C, COOLPROP_V, COOLPROP_L, COOLPROP_S)
+    # one CoolProp state per point gives all the properties; first column: saturated vapour
+    B = Array{Float64}(undef, ns, length(superheating_range), length(keys))
+    for (i, p) in enumerate(ps)
+        T1 = _coolprop_value(cs, COOLPROP_PQ, COOLPROP_T, p, 1.0)
+        B[i, 1, :] .= _coolprop_values(cs, COOLPROP_PQ, p, 1.0, keys)
+        for j in 2:length(superheating_range)
+            B[i, j, :] .= _coolprop_values(cs, COOLPROP_PT, p, T1 + superheating_range[j], keys)
+        end
+    end
+    spl(k) = cubic_spline_interpolation((log10ps, superheating_range), B[:, :, k], extrapolation_bc = Flat())
+    return (h = spl(1), ρ = spl(2), cp = spl(3), μ = spl(4), λ = spl(5), s = spl(6))
 end
 
 ##################################################
